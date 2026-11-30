@@ -13,6 +13,8 @@ const COLORS: Partial<Record<MetricKey, string>> = {
   kneeInR: '#c2410c',
   shinLeanL: '#a5b4fc',
   shinLeanR: '#fca5a5',
+  shinLeanFootL: '#818cf8',
+  shinLeanFootR: '#f87171',
 };
 
 export class MetricsChart {

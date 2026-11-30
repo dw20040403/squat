@@ -19,6 +19,8 @@ export class MetricsPanel {
       'kneeInR',
       'shinLeanL',
       'shinLeanR',
+      'shinLeanFootL',
+      'shinLeanFootR',
       'trunkLean',
       'stanceRatio',
     ] as const;

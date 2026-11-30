@@ -125,6 +125,40 @@ describe('指標', () => {
     expect(computeAngles(B).shinLeanL).toBeLessThan(0);
   });
 
+  it('脛の前傾（足の向き基準）：足の真横から見た角度。つま先を開くと体の向き基準より大きい', () => {
+    const st = computeAngles(standing());
+    expect(st.shinLeanFootL).toBeCloseTo(0, 6);
+    expect(st.shinLeanFootR).toBeCloseTo(0, 6);
+    // つま先を開かなければ、体の向き基準と同じ
+    const J0 = squatSkeleton({ kneeFlexDeg: 90, trunkLeanDeg: 30, toeOutDeg: 0, kneeInM: 0 });
+    const a0 = computeAngles(J0);
+    expect(a0.shinLeanFootL).toBeCloseTo(40.5, 6);
+    expect(a0.shinLeanFootR).toBeCloseTo(a0.shinLeanR!, 6);
+    // つま先を25°開き、膝もつま先の向きに出す：足の向き基準は40.5°のまま、体の向き基準は小さくなる
+    const J: (Vec3 | null)[] = squatSkeleton({
+      kneeFlexDeg: 90,
+      trunkLeanDeg: 30,
+      toeOutDeg: 25,
+      kneeInM: 0,
+    });
+    const a = computeAngles(J);
+    const alpha = (40.5 * Math.PI) / 180;
+    const bodyView =
+      (Math.atan2(Math.sin(alpha) * Math.cos((25 * Math.PI) / 180), Math.cos(alpha)) * 180) / Math.PI;
+    expect(a.shinLeanFootL).toBeCloseTo(40.5, 6);
+    expect(a.shinLeanFootR).toBeCloseTo(40.5, 6);
+    expect(a.shinLeanL).toBeCloseTo(bodyView, 6);
+    expect(a.shinLeanR).toBeCloseTo(bodyView, 6);
+    // 膝の入り込み（つま先の向きと直交するずれ）は含めない
+    const V = squatSkeleton({ kneeFlexDeg: 90, trunkLeanDeg: 30, toeOutDeg: 0, kneeInM: 0.06 });
+    expect(computeAngles(V).shinLeanFootR).toBeCloseTo(40.5, 6);
+    // かかとがなければnull（体の向き基準は計算できる）
+    J[30] = null;
+    const b = computeAngles(J);
+    expect(b.shinLeanFootR).toBeNull();
+    expect(b.shinLeanR).not.toBeNull();
+  });
+
   it('足幅（肩幅との比）：足首の左右の間隔 ÷ 肩幅', () => {
     // standing()：足首の間隔0.2m、肩幅0.38m
     expect(computeAngles(standing()).stanceRatio).toBeCloseTo(0.2 / 0.38, 6);
@@ -164,6 +198,8 @@ describe('指標', () => {
       kneeInR: NaN,
       shinLeanL: 30.06,
       shinLeanR: null,
+      shinLeanFootL: 30.06,
+      shinLeanFootR: null,
       stanceRatio: 1.23456,
     });
     expect(a.kneeFlexL).toBe(12.3);
