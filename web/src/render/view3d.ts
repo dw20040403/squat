@@ -5,7 +5,7 @@ import { BONES, jointSide } from '../fusion/landmarks';
 import { cameraCenter, cameraForward, type Extrinsics } from '../fusion/camera';
 import type { Vec3 } from '../fusion/math';
 import { bodyFrame } from '../metrics/angles';
-import { SIDE_HEX } from './colors';
+import { SIDE_HEX, SINGLE_VIEW_HEX } from './colors';
 
 const DRAW_JOINTS = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
 
@@ -15,7 +15,7 @@ export class View3D {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private spheres = new Map<number, THREE.Mesh>();
-  private bones: { line: THREE.Line; a: number; b: number }[] = [];
+  private bones: { line: THREE.Line; a: number; b: number; side: 'L' | 'R' | 'C' }[] = [];
   private camGroup = new THREE.Group();
   private lastJoints: (Vec3 | null)[] = [];
   private raf = 0;
@@ -62,7 +62,7 @@ export class View3D {
         new THREE.LineBasicMaterial({ color: SIDE_HEX[b.side], transparent: true }),
       );
       line.visible = false;
-      this.bones.push({ line, a: b.a, b: b.b });
+      this.bones.push({ line, a: b.a, b: b.b, side: b.side });
       this.scene.add(line);
     }
     this.preset('reset');
@@ -115,14 +115,19 @@ export class View3D {
     this.dirty = true;
   }
 
-  /** 3D骨格を更新する（MediaPipeの番号で引ける33点）。fresh=falseの関節は半透明 */
-  setJoints(J: (Vec3 | null)[], fresh?: boolean[]): void {
+  /**
+   * 3D骨格を更新する（MediaPipeの番号で引ける33点）。fresh=falseの関節は半透明、
+   * singleに含まれる関節（片方のカメラだけで推定）は色を変える
+   */
+  setJoints(J: (Vec3 | null)[], fresh?: boolean[], single?: Set<number>): void {
     this.lastJoints = J;
     for (const [j, m] of this.spheres) {
       const p = J[j];
       m.visible = !!p;
       if (p) m.position.set(p[0], p[1], p[2]);
-      (m.material as THREE.MeshBasicMaterial).opacity = fresh && !fresh[j] ? 0.35 : 1;
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.opacity = fresh && !fresh[j] ? 0.35 : 1;
+      mat.color.setHex(single?.has(j) ? SINGLE_VIEW_HEX : SIDE_HEX[jointSide(j)]);
     }
     for (const b of this.bones) {
       const pa = J[b.a];
@@ -134,8 +139,9 @@ export class View3D {
         pos.setXYZ(1, pb[0], pb[1], pb[2]);
         pos.needsUpdate = true;
         b.line.geometry.computeBoundingSphere();
-        (b.line.material as THREE.LineBasicMaterial).opacity =
-          fresh && (!fresh[b.a] || !fresh[b.b]) ? 0.35 : 1;
+        const mat = b.line.material as THREE.LineBasicMaterial;
+        mat.opacity = fresh && (!fresh[b.a] || !fresh[b.b]) ? 0.35 : 1;
+        mat.color.setHex(single?.has(b.a) || single?.has(b.b) ? SINGLE_VIEW_HEX : SIDE_HEX[b.side]);
       }
     }
     this.dirty = true;

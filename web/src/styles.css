@@ -7,6 +7,7 @@
   --accent: #22c55e;
   --warn: #f59e0b;
   --danger: #ef4444;
+  --single-view: #facc15;
   --left: #3b82f6;
   --right: #f97316;
   color-scheme: dark;
@@ -180,6 +181,9 @@ a {
 .metrics .m b {
   font-size: 20px;
   font-variant-numeric: tabular-nums;
+}
+.metrics .m b.single {
+  color: var(--single-view);
 }
 .metrics .m.L span {
   color: #93c5fd;
@@ -565,6 +569,15 @@ canvas.topview {
   display: inline-block;
   width: 12px;
   height: 3px;
+}
+.legend .single-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--single-view);
+}
+.legend .single-note i {
+  background: var(--single-view);
 }
 .home {
   max-width: 560px;

@@ -50,6 +50,8 @@ export class DeviceCore {
   /** カメラを自動で開き直したとき（理由つき）。録画中なら止まるので、画面で知らせる */
   onCameraRestart: (reason: string) => void = () => {};
   invalidJoints: Set<number> | undefined;
+  /** 片方のカメラだけで3D推定した関節（色を変えて描く） */
+  singleViewJoints: Set<number> | undefined;
   error: string | null = null;
   private recovering = false;
   private lastMediaTime = -1;
@@ -229,6 +231,7 @@ export class DeviceCore {
         lineWidth: 3 * dpr,
         radius: 4 * dpr,
         invalid: this.invalidJoints,
+        single: this.singleViewJoints,
       });
     }
     this.extraDraw?.(ctx, map);
