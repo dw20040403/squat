@@ -14,6 +14,8 @@ export const METRIC_KEYS = [
   'kneeInR',
   'shinLeanL',
   'shinLeanR',
+  'shinLeanFootL',
+  'shinLeanFootR',
   'stanceRatio',
 ] as const;
 export type MetricKey = (typeof METRIC_KEYS)[number];
@@ -28,8 +30,10 @@ export const METRIC_LABELS: Record<MetricKey, string> = {
   toeOutR: 'つま先の開き 右',
   kneeInL: '膝の入り込み 左',
   kneeInR: '膝の入り込み 右',
-  shinLeanL: '脛の前傾 左',
-  shinLeanR: '脛の前傾 右',
+  shinLeanL: '脛の前傾・体 左',
+  shinLeanR: '脛の前傾・体 右',
+  shinLeanFootL: '脛の前傾・足 左',
+  shinLeanFootR: '脛の前傾・足 右',
   stanceRatio: '足幅（肩幅比）',
 };
 
@@ -44,6 +48,8 @@ export const METRIC_UNITS: Record<MetricKey, 'deg' | 'ratio'> = {
   kneeInR: 'deg',
   shinLeanL: 'deg',
   shinLeanR: 'deg',
+  shinLeanFootL: 'deg',
+  shinLeanFootR: 'deg',
   stanceRatio: 'ratio',
 };
 
@@ -77,6 +83,8 @@ export function emptyAngles(): Angles {
     kneeInR: null,
     shinLeanL: null,
     shinLeanR: null,
+    shinLeanFootL: null,
+    shinLeanFootR: null,
     stanceRatio: null,
   };
 }
@@ -99,13 +107,34 @@ export function kneeFlex(hip: Vec3 | null, knee: Vec3 | null, ankle: Vec3 | null
 }
 
 /**
- * 脛の前傾：下腿ベクトル（足首→膝）を体の前後の面（y_bと鉛直）に投影し、鉛直方向となす角。
+ * 脛の前傾（体の向き基準）：下腿ベクトル（足首→膝）を体の前後の面（y_bと鉛直）に投影し、鉛直方向となす角。
  * 膝が足首より前（y_b向き）なら正。膝の左右のずれ（入り込み）は含めない
  */
 export function shinLean(ankle: Vec3 | null, knee: Vec3 | null, bf: BodyFrame): number | null {
   if (!ankle || !knee) return null;
   const s = sub(knee, ankle);
   const fwd = dot(s, bf.yb);
+  const up = s[2];
+  if (Math.hypot(fwd, up) < 1e-6) return null;
+  return deg(Math.atan2(fwd, up));
+}
+
+/**
+ * 足の向きを基準にした脛の前傾：下腿ベクトル（足首→膝）を、足部ベクトル（かかと→足先）の水平成分と
+ * 鉛直を含む面に投影し、鉛直方向となす角（足の真横から見た脛の傾き）。
+ * 膝が足首よりつま先側にあれば正。つま先の向きから横にずれた分（入り込み）は含めない
+ */
+export function shinLeanFoot(
+  ankle: Vec3 | null,
+  knee: Vec3 | null,
+  heel: Vec3 | null,
+  toe: Vec3 | null,
+): number | null {
+  if (!ankle || !knee || !heel || !toe) return null;
+  const f = normalize(horiz(sub(toe, heel)));
+  if (!f) return null;
+  const s = sub(knee, ankle);
+  const fwd = dot(s, f);
   const up = s[2];
   if (Math.hypot(fwd, up) < 1e-6) return null;
   return deg(Math.atan2(fwd, up));
@@ -177,9 +206,11 @@ export function computeAngles(J: (Vec3 | null)[], p: MetricsParams = DEFAULT_MET
   a.kneeInR = R.kneeIn;
   a.kneeInL = L.kneeIn === null ? null : -L.kneeIn;
 
-  // 脛の前傾・足幅（肩幅との比）
+  // 脛の前傾（体の向き基準・足の向き基準）・足幅（肩幅との比）
   a.shinLeanL = shinLean(J[LM.leftAnkle], J[LM.leftKnee], bf);
   a.shinLeanR = shinLean(J[LM.rightAnkle], J[LM.rightKnee], bf);
+  a.shinLeanFootL = shinLeanFoot(J[LM.leftAnkle], J[LM.leftKnee], J[LM.leftHeel], J[LM.leftFootIndex]);
+  a.shinLeanFootR = shinLeanFoot(J[LM.rightAnkle], J[LM.rightKnee], J[LM.rightHeel], J[LM.rightFootIndex]);
   a.stanceRatio = stanceRatio(J[LM.leftAnkle], J[LM.rightAnkle], ls, rs, bf);
   return a;
 }
