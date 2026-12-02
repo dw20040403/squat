@@ -1,5 +1,5 @@
 // 指標パネル（spec 5.7.2）：左右の指標を2列で、映像の下部に半透明で重ねて表示する
-import { formatMetric, METRIC_KEYS, METRIC_LABELS, type Angles } from '../metrics/angles';
+import { formatMetric, METRIC_KEYS, METRIC_LABELS, singleViewMetrics, type Angles } from '../metrics/angles';
 import { KEYS, loadJson, saveJson } from '../util/storage';
 import { h } from './dom';
 
@@ -46,7 +46,14 @@ export class MetricsPanel {
     saveJson(KEYS.panelVisible, v);
   }
 
-  update(a: Angles | null): void {
-    for (const k of METRIC_KEYS) this.cells.get(k)!.textContent = a ? formatMetric(k, a[k]) : '—';
+  /** singleView：片方のカメラだけで推定した関節。それを使って計算した指標は色を変える */
+  update(a: Angles | null, singleView?: Iterable<number>): void {
+    const sv = a ? singleViewMetrics(a, singleView) : new Set();
+    for (const k of METRIC_KEYS) {
+      const c = this.cells.get(k)!;
+      c.textContent = a ? formatMetric(k, a[k]) : '—';
+      c.classList.toggle('single', sv.has(k));
+      c.title = sv.has(k) ? '片方のカメラだけで推定した関節を使った値' : '';
+    }
   }
 }

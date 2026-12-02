@@ -4,7 +4,7 @@ import type { Extrinsics, Intrinsics } from '../fusion/camera';
 import type { Pose2D } from '../fusion/landmarks';
 import { round } from '../fusion/landmarks';
 import type { Vec3 } from '../fusion/math';
-import { METRIC_KEYS, metricDigits, type Angles } from '../metrics/angles';
+import { METRIC_KEYS, metricDigits, singleViewMetrics, type Angles } from '../metrics/angles';
 import type { LayoutCamera, Params } from '../params';
 
 export type AbortReason =
@@ -42,6 +42,8 @@ export interface SessionFrame {
   joints3d: (Vec3 | null)[];
   angles: Angles;
   quality: { reprojErrPx: number | null; validJoints: number; swapApplied: boolean };
+  /** 片方のカメラだけで推定した関節（MediaPipeの番号）。なければ省略 */
+  singleView?: number[];
 }
 
 export interface SessionVideoInfo {
@@ -94,12 +96,22 @@ export function toRecordFrame(f: SessionFrame): SessionFrame {
       validJoints: f.quality.validJoints,
       swapApplied: f.quality.swapApplied,
     },
+    ...(f.singleView?.length ? { singleView: [...f.singleView] } : {}),
   };
 }
 
 /** CSV（時刻と指標）。nullは空欄。時刻は開始からの秒と主時計の両方 */
 export function sessionToCsv(s: Session): string {
-  const header = ['t_ms', 'elapsed_s', ...METRIC_KEYS, 'reprojErrPx', 'validJoints', 'swapApplied'];
+  const header = [
+    't_ms',
+    'elapsed_s',
+    ...METRIC_KEYS,
+    'reprojErrPx',
+    'validJoints',
+    'swapApplied',
+    'singleViewJoints',
+    'singleViewMetrics',
+  ];
   const lines = [header.join(',')];
   for (const f of s.frames) {
     const cells = [
@@ -109,6 +121,8 @@ export function sessionToCsv(s: Session): string {
       f.quality.reprojErrPx === null ? '' : f.quality.reprojErrPx.toFixed(2),
       String(f.quality.validJoints),
       f.quality.swapApplied ? '1' : '0',
+      (f.singleView ?? []).join(' '),
+      [...singleViewMetrics(f.angles, f.singleView)].join(' '),
     ];
     lines.push(cells.join(','));
   }

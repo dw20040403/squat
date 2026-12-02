@@ -4,8 +4,18 @@ import { DltFuser, type Fuser, type FuserCameras } from './fuser';
 import { PoseBuffer, samplePoseAt, type SampleResult, type TimedPose } from './interp';
 import { JOINT_INDICES, type Pose2D } from './landmarks';
 import { computeAngles, roundAngles } from '../metrics/angles';
+import type { JointSource } from './singleView';
 import type { FusionParams, MetricsParams, Params } from '../params';
 import type { SessionFrame } from '../record/session';
+
+/** 片方のカメラだけで推定した関節の番号（MediaPipeの番号） */
+export function singleViewJoints(source: readonly (JointSource | null)[]): number[] {
+  const out: number[] = [];
+  source.forEach((s, j) => {
+    if (s === 'main' || s === 'sub') out.push(j);
+  });
+  return out;
+}
 
 /** 1フレーム分の統合と指標の計算 */
 export function fuseFrame(
@@ -17,8 +27,17 @@ export function fuseFrame(
 ): { frame: SessionFrame; joints: ReturnType<Fuser['process']> } {
   const fused = fuser.process({ t, main: main2d, sub: sub2d });
   const angles = roundAngles(computeAngles(fused.joints, metricsParams));
+  const singleView = singleViewJoints(fused.source);
   return {
-    frame: { t, main2d, sub2d, joints3d: fused.joints3d, angles, quality: fused.quality },
+    frame: {
+      t,
+      main2d,
+      sub2d,
+      joints3d: fused.joints3d,
+      angles,
+      quality: fused.quality,
+      ...(singleView.length ? { singleView } : {}),
+    },
     joints: fused,
   };
 }
