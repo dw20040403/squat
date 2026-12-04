@@ -86,6 +86,15 @@ export class Player {
         return h('label', {}, cb, h('i', { style: `background:${l.color}` }), l.label);
       }),
     );
+    if (s.frames.some((f) => f.singleView?.length))
+      legend.appendChild(
+        h(
+          'span',
+          { class: 'single-note' },
+          h('i', {}),
+          '片方のカメラだけで推定（骨格・指標は黄色、グラフは破線）',
+        ),
+      );
 
     const t0 = s.frames.length ? s.frames[0].t : s.startedAt;
     const t1 = s.frames.length ? s.frames[s.frames.length - 1].t : t0;
@@ -216,9 +225,11 @@ export class Player {
     this.timeLabel.textContent = `${((this.t - t0) / 1000).toFixed(1)}秒`;
     this.chart.cursorT = this.t;
     this.chart.draw();
-    this.panel.update(f ? f.angles : null);
+    const single = new Set(f?.singleView ?? []);
+    this.panel.update(f ? f.angles : null, single);
     if (this.mode === '3d') {
-      if (f && this.view3d) this.view3d.setJoints(jointsByIndex(f.joints3d, this.s.jointIndices));
+      if (f && this.view3d)
+        this.view3d.setJoints(jointsByIndex(f.joints3d, this.s.jointIndices), undefined, single);
       return;
     }
     const { w, h: ch } = syncCanvasSize(this.overlay);
@@ -236,6 +247,7 @@ export class Player {
         ...fitContain(vw, vh, w, ch),
         lineWidth: 3 * dpr,
         radius: 4 * dpr,
+        single,
       });
     }
   }

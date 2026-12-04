@@ -1,6 +1,6 @@
 // canvasに2D骨格を描く（点と棒）。可視度が低い点は半透明
 import { BONES, jointSide, type Pose2D } from '../fusion/landmarks';
-import { SIDE_COLORS } from './colors';
+import { SIDE_COLORS, SINGLE_VIEW_COLOR } from './colors';
 
 export interface Draw2DOptions {
   minVisibility: number;
@@ -12,6 +12,8 @@ export interface Draw2DOptions {
   radius?: number;
   /** 関節ごとの無効の印（3D統合で無効になった関節など） */
   invalid?: Set<number>;
+  /** 片方のカメラだけで3D推定した関節（色を変えて描く。骨は端の一方でも該当すれば） */
+  single?: Set<number>;
 }
 
 export function drawSkeleton2D(ctx: CanvasRenderingContext2D, pose: Pose2D, o: Draw2DOptions): void {
@@ -27,7 +29,7 @@ export function drawSkeleton2D(ctx: CanvasRenderingContext2D, pose: Pose2D, o: D
     const [x1, y1] = P(b.a);
     const [x2, y2] = P(b.b);
     ctx.globalAlpha = Math.min(alpha(b.a), alpha(b.b));
-    ctx.strokeStyle = SIDE_COLORS[b.side];
+    ctx.strokeStyle = o.single?.has(b.a) || o.single?.has(b.b) ? SINGLE_VIEW_COLOR : SIDE_COLORS[b.side];
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -38,7 +40,7 @@ export function drawSkeleton2D(ctx: CanvasRenderingContext2D, pose: Pose2D, o: D
     if (i >= 17 && i <= 22) continue; // 手の点は省く
     const [x, y] = P(i);
     ctx.globalAlpha = alpha(i);
-    ctx.fillStyle = SIDE_COLORS[jointSide(i)];
+    ctx.fillStyle = o.single?.has(i) ? SINGLE_VIEW_COLOR : SIDE_COLORS[jointSide(i)];
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();

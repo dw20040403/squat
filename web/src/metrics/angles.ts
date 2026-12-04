@@ -215,6 +215,35 @@ export function computeAngles(J: (Vec3 | null)[], p: MetricsParams = DEFAULT_MET
   return a;
 }
 
+const HIPS = [LM.leftHip, LM.rightHip];
+/** 指標の計算に使う関節（体の座標系を使う指標は左右の腰を含む） */
+export const METRIC_JOINTS: Record<MetricKey, number[]> = {
+  kneeFlexL: [LM.leftHip, LM.leftKnee, LM.leftAnkle],
+  kneeFlexR: [LM.rightHip, LM.rightKnee, LM.rightAnkle],
+  trunkLean: [...HIPS, LM.leftShoulder, LM.rightShoulder],
+  toeOutL: [...HIPS, LM.leftHeel, LM.leftFootIndex],
+  toeOutR: [...HIPS, LM.rightHeel, LM.rightFootIndex],
+  kneeInL: [...HIPS, LM.leftHeel, LM.leftFootIndex, LM.leftAnkle, LM.leftKnee],
+  kneeInR: [...HIPS, LM.rightHeel, LM.rightFootIndex, LM.rightAnkle, LM.rightKnee],
+  shinLeanL: [...HIPS, LM.leftAnkle, LM.leftKnee],
+  shinLeanR: [...HIPS, LM.rightAnkle, LM.rightKnee],
+  shinLeanFootL: [LM.leftAnkle, LM.leftKnee, LM.leftHeel, LM.leftFootIndex],
+  shinLeanFootR: [LM.rightAnkle, LM.rightKnee, LM.rightHeel, LM.rightFootIndex],
+  stanceRatio: [...HIPS, LM.leftAnkle, LM.rightAnkle, LM.leftShoulder, LM.rightShoulder],
+};
+
+/** 片方のカメラだけで推定した関節を使って計算した指標（値がnullの指標は含めない） */
+export function singleViewMetrics(a: Angles, singleView: Iterable<number> | undefined): Set<MetricKey> {
+  const out = new Set<MetricKey>();
+  if (!singleView) return out;
+  const sv = new Set(singleView);
+  if (!sv.size) return out;
+  for (const k of METRIC_KEYS) {
+    if (a[k] != null && METRIC_JOINTS[k].some((j) => sv.has(j))) out.add(k);
+  }
+  return out;
+}
+
 /** 記録用に丸める（角度は小数点以下1桁、比は2桁） */
 export function roundAngles(a: Angles): Angles {
   const out = emptyAngles();

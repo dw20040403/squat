@@ -11,6 +11,7 @@
     "maxHoldMs": 300,
     "swapCorrection": true,
     "swapMarginPx": 3,
+    "singleView": true,
     "oneEuro": { "minCutoff": 1.0, "beta": 5.0, "dCutoff": 1.0 }
   },
   "metrics": { "kneeInMinFlexDeg": 30, "kneeInMinHorizM": 0.05 },

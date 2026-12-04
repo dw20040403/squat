@@ -309,8 +309,10 @@ export class MainApp implements MainContext {
       this.lastAngles = frame.angles;
       this.fusedRate.tick(now);
       this.latency.push(nowMs() - r.main.t);
-      this.panel.update(frame.angles);
-      if (this.core.mode === '3d') this.view3d?.setJoints(joints.joints, joints.fresh);
+      const single = new Set(frame.singleView ?? []);
+      this.panel.update(frame.angles, single);
+      if (this.core.mode === '3d') this.view3d?.setJoints(joints.joints, joints.fresh, single);
+      this.core.singleViewJoints = single;
       this.core.invalidJoints = new Set(
         JOINT_INDICES.filter(
           (j) => r.main.pose && r.main.pose[j][2] >= this.cfg.params.fusion.minVisibility && !joints.fresh[j],
