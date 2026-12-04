@@ -19,6 +19,12 @@
       "sub": { "azimuthDeg": 90, "distanceM": 2.5, "heightM": 1.0 }
     },
     {
+      "id": "front-left-right-m20-90",
+      "label": "正面やや左と右真横（−20°/90°）",
+      "main": { "azimuthDeg": -20, "distanceM": 2.5, "heightM": 1.0 },
+      "sub": { "azimuthDeg": 90, "distanceM": 2.5, "heightM": 1.0 }
+    },
+    {
       "id": "front-right-0-90",
       "label": "正面と右真横（0°/90°）",
       "main": { "azimuthDeg": 0, "distanceM": 2.5, "heightM": 1.0 },
