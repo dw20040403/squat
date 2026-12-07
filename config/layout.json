@@ -29,6 +29,12 @@
       "label": "正面と右真横（0°/90°）",
       "main": { "azimuthDeg": 0, "distanceM": 2.5, "heightM": 1.0 },
       "sub": { "azimuthDeg": 90, "distanceM": 2.5, "heightM": 1.0 }
+    },
+    {
+      "id": "front-right-0-60",
+      "label": "正面と右斜め前（0°/60°）",
+      "main": { "azimuthDeg": 0, "distanceM": 2.5, "heightM": 1.0 },
+      "sub": { "azimuthDeg": 60, "distanceM": 2.5, "heightM": 1.0 }
     }
   ],
   "default": "front-pair",
