@@ -1,12 +1,15 @@
 // 時刻による2D姿勢の線形補間・外挿と、副端末のデータを貯めるバッファ
 
 import { LR_PAIRS, swapLeftRight, type Landmark2D, type Pose2D } from './landmarks';
+import type { PoseWorld } from './monocular';
 
 export interface TimedPose {
   /** 主時計の時刻（ms） */
   t: number;
   /** 未検出ならnull */
   pose: Pose2D | null;
+  /** 主端末のworld landmarks（主カメラ単体の3D推定に使う）。なければ省略 */
+  world?: PoseWorld | null;
   w?: number;
   h?: number;
   seq?: number;
