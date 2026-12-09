@@ -14,6 +14,7 @@ export interface SessionMeta {
   source: Session['source'];
   subjectId?: string;
   trialLabel?: string;
+  name?: string;
 }
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -87,6 +88,7 @@ export class SessionWriter {
       source: this.header.source,
       subjectId: this.header.subject?.id,
       trialLabel: this.header.trial?.label,
+      name: this.header.name || undefined,
     };
   }
 

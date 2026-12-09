@@ -38,7 +38,7 @@ import { openExtrinsicsScreen } from './extrinsicsUi';
 import { openLayoutScreen } from './layoutScreen';
 import type { MainContext, SubInfo } from './mainContext';
 import { MetricsPanel } from './metricsPanel';
-import { openSessions, sendToServer } from './sessionsScreen';
+import { loadRecordName, openRecordName, openSessions, sendToServer } from './sessionsScreen';
 import { loadSubject, openSettings } from './settings';
 
 export class MainApp implements MainContext {
@@ -398,6 +398,7 @@ export class MainApp implements MainContext {
       aborted: null,
       subject: { id: subj.id, heightM: subj.heightM, note: subj.note },
       trial: { label: subj.trialLabel },
+      name: loadRecordName() || undefined,
       devices: {
         main: {
           deviceName: this.core.deviceName,
@@ -582,6 +583,11 @@ export class MainApp implements MainContext {
         h(
           'div',
           { class: 'menu' },
+          h(
+            'button',
+            { class: 'btn', onclick: go(() => openRecordName()) },
+            `記録の名前：${loadRecordName() || '（なし）'}`,
+          ),
           h(
             'button',
             { class: 'btn', onclick: go(() => openSessions(this.cfg.params.fusion.minVisibility)) },

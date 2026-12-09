@@ -179,6 +179,7 @@ function sessionFrom(
     aborted: null,
     subject: o.base?.subject ?? { id: '', heightM: null, note: '' },
     trial: o.base?.trial ?? { label: '' },
+    name: o.base?.name,
     devices: {
       main: {
         deviceName: o.deviceNames[0],

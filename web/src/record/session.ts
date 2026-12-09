@@ -61,6 +61,8 @@ export interface Session {
   aborted: AbortInfo | null;
   subject: { id: string; heightM: number | null; note: string };
   trial: { label: string };
+  /** 測定記録の名前（メニューの「記録の名前」で付ける。なければ省略） */
+  name?: string;
   devices: { main: DeviceInfo; sub: DeviceInfo };
   layout: SessionLayout | null;
   params: Params | Record<string, unknown>;

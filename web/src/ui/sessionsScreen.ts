@@ -17,7 +17,8 @@ import {
 } from '../record/store';
 import { sessionToCsv, type Session } from '../record/session';
 import { downloadBlob, downloadJson, downloadText, videoExt } from '../util/download';
-import { clear, fmtDate, h, openSheet, toast } from './dom';
+import { KEYS, loadJson, saveJson } from '../util/storage';
+import { clear, fmtDate, h, labeled, openSheet, toast } from './dom';
 import { Player, type PlayerOptions } from './playback';
 
 export function exportSession(s: Session, kind: 'json' | 'csv'): void {
@@ -31,7 +32,7 @@ export function openPlayback(
   minVisibility: number,
   opts: PlayerOptions = {},
 ): void {
-  openSheet(`再生 ${s.id}`, (body, sheet) => {
+  openSheet(s.name ? `再生 ${s.name}（${s.id}）` : `再生 ${s.id}`, (body, sheet) => {
     const p = new Player(s, video, minVisibility, opts);
     body.appendChild(p.el);
     body.appendChild(
@@ -122,6 +123,55 @@ export async function sendToServer(id: string): Promise<void> {
   await uploadSession(s, await loadVideo(id));
 }
 
+/** 次の測定に付ける記録の名前（空なら名前なし） */
+export const loadRecordName = (): string => loadJson<string>(KEYS.recordName, '');
+
+/** メニューの「記録の名前」：次からの測定記録に付ける名前を入力する */
+export function openRecordName(): void {
+  openSheet('記録の名前', (body, sheet) => {
+    const input = h('input', {
+      type: 'text',
+      value: loadRecordName(),
+      placeholder: '例：山田 通常 1回目',
+      maxlength: 200,
+    });
+    const save = () => {
+      const v = input.value.trim();
+      saveJson(KEYS.recordName, v);
+      toast(v ? `次の測定から「${v}」という名前で記録します` : '記録の名前を外しました');
+      sheet.close();
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) save();
+    });
+    body.append(
+      h(
+        'p',
+        { class: 'note' },
+        'ここで付けた名前は、変えるまで以降の測定記録に付きます。PCの「記録の確認」では名前を見て記録を選べます。',
+      ),
+      labeled('名前', input),
+      h(
+        'div',
+        { class: 'row', style: 'margin-top:12px' },
+        h('button', { class: 'btn primary', onclick: save }, '保存'),
+        h(
+          'button',
+          {
+            class: 'btn ghost',
+            onclick: () => {
+              input.value = '';
+              save();
+            },
+          },
+          '名前を外す',
+        ),
+      ),
+    );
+    input.focus();
+  });
+}
+
 export function openSessions(minVisibility: number): void {
   openSheet('セッション一覧', (body) => void renderSessionList(body, minVisibility, localSource));
 }
@@ -132,19 +182,30 @@ export async function renderSessionList(
   src: SessionSource,
 ): Promise<() => Promise<void>> {
   const st = h('p', { class: 'note' }, '');
+  const filter = h('input', { type: 'search', placeholder: '名前・ID・被験者で絞り込む' });
   const list = h('div', {});
-  body.append(st, list);
+  body.append(st, h('div', { style: 'margin:8px 0' }, filter), list);
+  let all: SessionMeta[] = [];
+  filter.addEventListener('input', () => render());
   const refresh = async () => {
     st.textContent = await src.status();
-    clear(list);
-    let items: SessionMeta[];
     try {
-      items = await src.list();
+      all = await src.list();
     } catch (e) {
+      clear(list);
       list.appendChild(h('div', { class: 'errbox' }, (e as Error).message));
       return;
     }
-    if (!items.length) list.appendChild(h('p', { class: 'note' }, 'まだ記録がありません'));
+    render();
+  };
+  const render = () => {
+    clear(list);
+    const q = filter.value.trim().toLowerCase();
+    const items = q
+      ? all.filter((m) => [m.name, m.id, m.subjectId, m.trialLabel].some((x) => x?.toLowerCase().includes(q)))
+      : all;
+    if (!all.length) list.appendChild(h('p', { class: 'note' }, 'まだ記録がありません'));
+    else if (!items.length) list.appendChild(h('p', { class: 'note' }, '一致する記録がありません'));
     const tbl = h('table', {});
     for (const m of items) {
       const dur = m.endedAt
@@ -157,7 +218,8 @@ export async function renderSessionList(
           h(
             'td',
             {},
-            h('div', {}, fmtDate(m.startedAt)),
+            m.name ? h('div', { style: 'font-weight:600' }, m.name) : null,
+            h('div', m.name ? { class: 'note' } : {}, fmtDate(m.startedAt)),
             h(
               'div',
               { class: 'note' },
@@ -239,7 +301,8 @@ export async function renderSessionList(
                 {
                   class: 'btn small ghost',
                   onclick: async () => {
-                    if (!confirm(`セッション ${m.id} を削除しますか？（元に戻せません）`)) return;
+                    const label = m.name ? `「${m.name}」（${m.id}）` : m.id;
+                    if (!confirm(`セッション ${label} を削除しますか？（元に戻せません）`)) return;
                     try {
                       await src.remove(m.id);
                     } catch (e) {
