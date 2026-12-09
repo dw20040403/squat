@@ -598,3 +598,20 @@ pre.code {
   overflow: auto;
   font-size: 12px;
 }
+.player .source-switch {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.player .source-switch button {
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid #374151;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 13px;
+}
+.player .source-switch button.on {
+  background: #2563eb;
+  border-color: #2563eb;
+}

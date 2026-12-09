@@ -5,6 +5,7 @@ import type { Camera } from '../fusion/camera';
 import { cameraCenter } from '../fusion/camera';
 import { DltFuser, type FusedFrame, type Fuser } from '../fusion/fuser';
 import { fromFlat, JOINT_INDICES, type Pose2D } from '../fusion/landmarks';
+import { MonoEstimator } from '../fusion/monocular';
 import { fuseFrame, FusionScheduler } from '../fusion/pipeline';
 import { NullFeedbackEngine, Speaker, type FeedbackEngine } from '../feedback';
 import { cameraAzimuthInBody, type Angles } from '../metrics/angles';
@@ -49,6 +50,8 @@ export class MainApp implements MainContext {
   layoutSel: LayoutSelection;
   private scheduler: FusionScheduler;
   private fuser: Fuser | null = null;
+  /** 主カメラ1台だけでの3D推定（2台での結果と比べるために記録する） */
+  private mono: MonoEstimator | null = null;
   private fusedListeners = new Set<(f: FusedFrame) => void>();
   private lastFused: FusedFrame | null = null;
   private lastAngles: Angles | null = null;
@@ -199,7 +202,8 @@ export class MainApp implements MainContext {
     this.peer.onPose = (m) => this.onSubPose(m);
     this.peer.onCtrl = (m) => this.onCtrl(m);
     this.peer.start();
-    this.core.onPose = (f) => this.scheduler.pushMain({ t: f.t, pose: f.pose, w: f.w, h: f.h });
+    this.core.onPose = (f) =>
+      this.scheduler.pushMain({ t: f.t, pose: f.pose, world: f.world, w: f.w, h: f.h });
     this.core.onCameraRestart = (reason) => {
       // 録画はカメラが途切れた時点で止まるので、そこまでの分をダウンロードできるようにする
       if (this.testRecorder.active) {
@@ -273,6 +277,7 @@ export class MainApp implements MainContext {
   private rebuildFuser(): void {
     const cams = this.cameras();
     this.fuser = cams ? new DltFuser(cams, this.cfg.params.fusion) : null;
+    this.mono = cams ? new MonoEstimator(cams.main, this.cfg.params.fusion) : null;
   }
 
   private cameras(): { main: Camera; sub: Camera } | null {
@@ -304,6 +309,7 @@ export class MainApp implements MainContext {
         r.main.t,
         r.main.pose,
         r.sub.pose,
+        this.mono ? { est: this.mono, world: r.main.world } : undefined,
       );
       this.lastFused = joints;
       this.lastAngles = frame.angles;
