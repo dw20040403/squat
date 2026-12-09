@@ -39,6 +39,7 @@ export interface ServerSessionMeta {
   source: string;
   subjectId?: string;
   trialLabel?: string;
+  name?: string;
   uploadedAt: number;
 }
 
@@ -218,6 +219,7 @@ export function createSessionsHandler(baseDir: string) {
           source: String(s.source ?? 'realtime'),
           subjectId: subject?.id || undefined,
           trialLabel: trial?.label || undefined,
+          name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 200) : undefined,
           uploadedAt: Date.now(),
         };
         writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta));
