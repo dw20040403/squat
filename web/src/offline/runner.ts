@@ -96,6 +96,7 @@ export async function inferVideos(o: InferOptions): Promise<Inferred2D> {
       main.push({
         t: T,
         pose: estM.detect(vm, k * o.stepMs + 1, vm.videoWidth, vm.videoHeight),
+        world: estM.lastWorld,
         w: vm.videoWidth,
         h: vm.videoHeight,
       });
@@ -185,6 +186,7 @@ function sessionFrom(
     aborted: null,
     subject: o.base?.subject ?? { id: '', heightM: null, note: '' },
     trial: o.base?.trial ?? { label: '' },
+    name: o.base?.name,
     devices: {
       main: {
         deviceName: o.deviceNames[0],

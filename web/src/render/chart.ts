@@ -1,5 +1,5 @@
 // 指標の時系列グラフ（canvas）。現在の再生位置を縦線で示す。縦軸は度なので、角度の指標だけを描く
-import { ANGLE_KEYS, METRIC_LABELS, type MetricKey } from '../metrics/angles';
+import { ANGLE_KEYS, METRIC_LABELS, singleViewMetrics, type MetricKey } from '../metrics/angles';
 import type { SessionFrame } from '../record/session';
 import { syncCanvasSize } from './view2d';
 
@@ -13,10 +13,14 @@ const COLORS: Partial<Record<MetricKey, string>> = {
   kneeInR: '#c2410c',
   shinLeanL: '#a5b4fc',
   shinLeanR: '#fca5a5',
+  shinLeanFootL: '#818cf8',
+  shinLeanFootR: '#f87171',
 };
 
 export class MetricsChart {
   private frames: SessionFrame[] = [];
+  /** フレームごとの、片方のカメラだけで推定した関節を使った指標 */
+  private single: Set<MetricKey>[] = [];
   private t0 = 0;
   private t1 = 1;
   visible = new Set<MetricKey>(ANGLE_KEYS);
@@ -39,6 +43,7 @@ export class MetricsChart {
 
   setFrames(frames: SessionFrame[]): void {
     this.frames = frames;
+    this.single = frames.map((f) => singleViewMetrics(f.angles, f.singleView));
     this.t0 = frames.length ? frames[0].t : 0;
     this.t1 = frames.length ? frames[frames.length - 1].t : 1;
     if (this.t1 <= this.t0) this.t1 = this.t0 + 1;
@@ -83,22 +88,33 @@ export class MetricsChart {
     const step = dur > 60 ? 10 : dur > 20 ? 5 : 1;
     for (let s = 0; s <= dur; s += step) ctx.fillText(`${s}s`, X(this.t0 + s * 1000) - 6, h - 4);
     ctx.lineWidth = Math.max(1.5, (window.devicePixelRatio || 1) * 1.2);
+    // 片方のカメラだけで推定した関節を使った区間は破線で描く（両端のどちらかが該当すれば）
+    const dash = [4 * scale, 4 * scale];
     for (const k of ANGLE_KEYS) {
       if (!this.visible.has(k)) continue;
       ctx.strokeStyle = COLORS[k] ?? '#9ca3af';
-      ctx.beginPath();
-      let pen = false;
-      for (const f of this.frames) {
+      const solid = new Path2D();
+      const dashed = new Path2D();
+      let prev: { x: number; y: number; single: boolean } | null = null;
+      this.frames.forEach((f, i) => {
         const v = f.angles[k];
         if (v == null) {
-          pen = false;
-          continue;
+          prev = null;
+          return;
         }
-        if (!pen) ctx.moveTo(X(f.t), Y(v));
-        else ctx.lineTo(X(f.t), Y(v));
-        pen = true;
-      }
-      ctx.stroke();
+        const cur = { x: X(f.t), y: Y(v), single: this.single[i].has(k) };
+        if (prev) {
+          const p = prev.single || cur.single ? dashed : solid;
+          p.moveTo(prev.x, prev.y);
+          p.lineTo(cur.x, cur.y);
+        }
+        prev = cur;
+      });
+      ctx.setLineDash([]);
+      ctx.stroke(solid);
+      ctx.setLineDash(dash);
+      ctx.stroke(dashed);
+      ctx.setLineDash([]);
     }
     if (this.cursorT !== null) {
       ctx.strokeStyle = '#ef4444';

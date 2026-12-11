@@ -79,11 +79,27 @@ describe('カメラ配置', () => {
     expect(w).toHaveLength(1);
     expect(w[0]).toContain('同じ側');
   });
+  it('−20°/90°のプリセット：交差角110°（範囲外）の注意だけが出る', () => {
+    const p = layoutCfg.presets.find((x) => x.id === 'front-left-right-m20-90')!;
+    expect(p.main.azimuthDeg).toBe(-20);
+    expect(p.sub.azimuthDeg).toBe(90);
+    expect(crossingAngleDeg(p.main, p.sub)).toBe(110);
+    const w = layoutWarnings(p.main, p.sub, layoutCfg as never);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('交差角');
+  });
   it('0°/90°のプリセット：交差角90°（範囲内）で、注意は出ない', () => {
     const p = layoutCfg.presets.find((x) => x.id === 'front-right-0-90')!;
     expect(p.main.azimuthDeg).toBe(0);
     expect(p.sub.azimuthDeg).toBe(90);
     expect(crossingAngleDeg(p.main, p.sub)).toBe(90);
+    expect(layoutWarnings(p.main, p.sub, layoutCfg as never)).toEqual([]);
+  });
+  it('0°/60°のプリセット：交差角60°（範囲内）で、注意は出ない', () => {
+    const p = layoutCfg.presets.find((x) => x.id === 'front-right-0-60')!;
+    expect(p.main.azimuthDeg).toBe(0);
+    expect(p.sub.azimuthDeg).toBe(60);
+    expect(crossingAngleDeg(p.main, p.sub)).toBe(60);
     expect(layoutWarnings(p.main, p.sub, layoutCfg as never)).toEqual([]);
   });
   it('実測の配置と設定の比較', () => {

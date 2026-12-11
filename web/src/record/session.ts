@@ -4,7 +4,8 @@ import type { Extrinsics, Intrinsics } from '../fusion/camera';
 import type { Pose2D } from '../fusion/landmarks';
 import { round } from '../fusion/landmarks';
 import type { Vec3 } from '../fusion/math';
-import { METRIC_KEYS, metricDigits, type Angles } from '../metrics/angles';
+import type { PoseWorld } from '../fusion/monocular';
+import { METRIC_KEYS, metricDigits, singleViewMetrics, type Angles } from '../metrics/angles';
 import type { LayoutCamera, Params } from '../params';
 
 export type AbortReason =
@@ -42,8 +43,18 @@ export interface SessionFrame {
   joints3d: (Vec3 | null)[];
   angles: Angles;
   quality: { reprojErrPx: number | null; validJoints: number; swapApplied: boolean };
-  /** 主カメラ1台の測定のとき：MediaPipeの3D座標（33点、カメラの向き、m）。計算し直すために記録する */
-  mainWorld?: Vec3[] | null;
+  /** 片方のカメラだけで推定した関節（MediaPipeの番号）。なければ省略 */
+  singleView?: number[];
+  /** 主端末のカメラ1台だけで推定した3D関節と指標（2台での結果と比べるため）。なければ省略 */
+  mainOnly?: MainOnlyResult;
+  /** 主カメラ1台の測定のとき：主カメラのworld landmarks（33点）。計算し直すために記録する */
+  mainWorld?: PoseWorld | null;
+}
+
+export interface MainOnlyResult {
+  /** JOINT_INDICESの順（世界座標、m） */
+  joints3d: (Vec3 | null)[];
+  angles: Angles;
 }
 
 /** 撮影に使ったカメラ：dual＝2台（三角測量）、single＝主カメラ1台（単眼の3D推定） */
@@ -73,6 +84,8 @@ export interface Session {
   aborted: AbortInfo | null;
   subject: { id: string; heightM: number | null; note: string };
   trial: { label: string };
+  /** 測定記録の名前（メニューの「記録の名前」で付ける。なければ省略） */
+  name?: string;
   /** 撮影モード（拡張項目。ない場合は2台） */
   cameraMode?: CameraMode;
   /** 主カメラ1台のときsubはnull */
@@ -98,35 +111,65 @@ export function sessionIdFromTime(ms: number): string {
 const r2d = (p: Pose2D | null): Pose2D | null =>
   p ? p.map(([u, v, vis]) => [round(u, 1), round(v, 1), round(vis, 3)] as [number, number, number]) : null;
 
+const r3d = (j: Vec3 | null): Vec3 | null => (j ? (j.map((v) => round(v, 4)) as Vec3) : null);
+
 /** 記録用に丸める（座標は0.1mm、角度は0.1°、2Dは0.1px） */
 export function toRecordFrame(f: SessionFrame): SessionFrame {
   return {
     t: round(f.t, 1),
     main2d: r2d(f.main2d),
     sub2d: r2d(f.sub2d),
-    joints3d: f.joints3d.map((j) => (j ? (j.map((v) => round(v, 4)) as Vec3) : null)),
+    joints3d: f.joints3d.map(r3d),
     angles: f.angles,
     quality: {
       reprojErrPx: f.quality.reprojErrPx === null ? null : round(f.quality.reprojErrPx, 2),
       validJoints: f.quality.validJoints,
       swapApplied: f.quality.swapApplied,
     },
-    ...(f.mainWorld ? { mainWorld: f.mainWorld.map((p) => p.map((v) => round(v, 4)) as Vec3) } : {}),
+    ...(f.singleView?.length ? { singleView: [...f.singleView] } : {}),
+    ...(f.mainOnly
+      ? { mainOnly: { joints3d: f.mainOnly.joints3d.map(r3d), angles: f.mainOnly.angles } }
+      : {}),
+    ...(f.mainWorld
+      ? {
+          mainWorld: f.mainWorld.map(
+            ([x, y, z, v]) =>
+              [round(x, 4), round(y, 4), round(z, 4), round(v, 3)] as [number, number, number, number],
+          ),
+        }
+      : {}),
   };
 }
 
-/** CSV（時刻と指標）。nullは空欄。時刻は開始からの秒と主時計の両方 */
+const fmtMetric = (k: (typeof METRIC_KEYS)[number], v: number | null | undefined): string =>
+  v == null ? '' : v.toFixed(metricDigits(k));
+
+/** CSV（時刻と指標）。主カメラ単体の指標があれば mainOnly_ の列を足す。nullは空欄。時刻は開始からの秒と主時計の両方 */
 export function sessionToCsv(s: Session): string {
-  const header = ['t_ms', 'elapsed_s', ...METRIC_KEYS, 'reprojErrPx', 'validJoints', 'swapApplied'];
+  const header = [
+    't_ms',
+    'elapsed_s',
+    ...METRIC_KEYS,
+    'reprojErrPx',
+    'validJoints',
+    'swapApplied',
+    'singleViewJoints',
+    'singleViewMetrics',
+    ...(s.frames.some((f) => f.mainOnly) ? METRIC_KEYS.map((k) => `mainOnly_${k}`) : []),
+  ];
+  const hasMainOnly = s.frames.some((f) => f.mainOnly);
   const lines = [header.join(',')];
   for (const f of s.frames) {
     const cells = [
       f.t.toFixed(1),
       ((f.t - s.startedAt) / 1000).toFixed(3),
-      ...METRIC_KEYS.map((k) => (f.angles[k] == null ? '' : f.angles[k]!.toFixed(metricDigits(k)))),
+      ...METRIC_KEYS.map((k) => fmtMetric(k, f.angles[k])),
       f.quality.reprojErrPx === null ? '' : f.quality.reprojErrPx.toFixed(2),
       String(f.quality.validJoints),
       f.quality.swapApplied ? '1' : '0',
+      (f.singleView ?? []).join(' '),
+      [...singleViewMetrics(f.angles, f.singleView)].join(' '),
+      ...(hasMainOnly ? METRIC_KEYS.map((k) => fmtMetric(k, f.mainOnly?.angles[k])) : []),
     ];
     lines.push(cells.join(','));
   }

@@ -12,6 +12,8 @@ export interface FusionParams {
   swapCorrection: boolean;
   /** 左右入れ替えの判定で、再投影誤差の差がこれ未満なら左右の間隔で決める（px） */
   swapMarginPx?: number;
+  /** 片方のカメラでしか見えていない関節も推定する（省略時はtrue） */
+  singleView?: boolean;
   oneEuro: OneEuroParams;
 }
 
@@ -22,7 +24,6 @@ export interface MetricsParams {
 
 export interface MonitorParams {
   peerTimeoutS: number;
-  lowVisibilityS: number;
   maxReprojErrPx: number;
   highReprojS: number;
   minFps: number;

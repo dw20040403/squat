@@ -1,5 +1,6 @@
 // 再生画面（spec 5.8）：表示モード①〜④、再生・一時停止、シーク、再生速度、指標の時系列グラフ
 import { jointsByIndex } from '../fusion/fuser';
+import { emptyAngles } from '../metrics/angles';
 import { MetricsChart } from '../render/chart';
 import { drawSkeleton2D, fitContain, syncCanvasSize } from '../render/view2d';
 import { View3D } from '../render/view3d';
@@ -12,6 +13,9 @@ export interface PlayerOptions {
   /** 指標を映像に重ねず、映像の左隣にまとめて表示する（PCで見るとき） */
   panelBeside?: boolean;
 }
+
+/** 表示する結果：both＝2台で測定した結果、main＝主端末のカメラ1台だけで推定した結果 */
+export type ResultSource = 'both' | 'main';
 
 /** 再生バーのつまみの幅（styles.css の .seekbar と同じ値） */
 const SEEK_THUMB_PX = 16;
@@ -35,6 +39,10 @@ export class Player {
   private raf = 0;
   private lastTick = 0;
   private videoUrl: string | null = null;
+  source: ResultSource = 'both';
+  /** 主カメラ単体の結果をSessionFrameの形にしたもの（グラフ・パネル・3D表示に同じ処理を使うため） */
+  private mainFrames: SessionFrame[] | null = null;
+  private sourceNote: HTMLElement;
 
   constructor(
     private s: Session,
@@ -86,6 +94,49 @@ export class Player {
         return h('label', {}, cb, h('i', { style: `background:${l.color}` }), l.label);
       }),
     );
+    if (s.frames.some((f) => f.singleView?.length))
+      legend.appendChild(
+        h(
+          'span',
+          { class: 'single-note' },
+          h('i', {}),
+          '片方のカメラだけで推定（骨格・指標は黄色、グラフは破線）',
+        ),
+      );
+
+    // 主カメラ単体の結果があれば、2台の結果と切り替えて見られるようにする
+    this.sourceNote = h('span', { class: 'note' }, '');
+    let sourceSwitch: HTMLElement | null = null;
+    if (s.frames.some((f) => f.mainOnly)) {
+      this.mainFrames = s.frames.map((f) => ({
+        ...f,
+        joints3d: f.mainOnly?.joints3d ?? s.jointIndices.map(() => null),
+        angles: f.mainOnly?.angles ?? emptyAngles(),
+        quality: { reprojErrPx: null, validJoints: 0, swapApplied: false },
+        singleView: undefined,
+        mainOnly: undefined,
+      }));
+      const defs: [ResultSource, string][] = [
+        ['both', '2台のカメラ'],
+        ['main', '主カメラのみ'],
+      ];
+      sourceSwitch = h('div', { class: 'source-switch' });
+      const buttons = defs.map(([v, label]) => {
+        const b = h(
+          'button',
+          {
+            onclick: () => {
+              this.setSource(v);
+              buttons.forEach((x) => x.b.classList.toggle('on', x.v === v));
+            },
+            class: v === this.source ? 'on' : undefined,
+          },
+          label,
+        );
+        sourceSwitch!.appendChild(b);
+        return { v, b };
+      });
+    }
 
     const t0 = s.frames.length ? s.frames[0].t : s.startedAt;
     const t1 = s.frames.length ? s.frames[s.frames.length - 1].t : t0;
@@ -130,7 +181,7 @@ export class Player {
       { class: `player${opts.panelBeside ? ' panel-beside' : ''}` },
       modeNote,
       opts.panelBeside ? h('div', { class: 'stage-row' }, this.panel.el, this.stage) : this.stage,
-      h('div', { class: 'controls' }, this.playBtn, speed, this.timeLabel),
+      h('div', { class: 'controls' }, this.playBtn, speed, this.timeLabel, sourceSwitch, this.sourceNote),
       seekRow,
       canvas,
       legend,
@@ -170,8 +221,22 @@ export class Player {
     this.render();
   }
 
+  /** 2台の結果と主カメラ単体の結果を切り替える。2D骨格と映像は同じ（主カメラ） */
+  setSource(v: ResultSource): void {
+    if (v === 'main' && !this.mainFrames) return;
+    this.source = v;
+    this.chart.setFrames(this.frames);
+    this.sourceNote.textContent =
+      v === 'main' ? '主端末のカメラ1台だけで推定した3D骨格・指標を表示しています' : '';
+    this.render();
+  }
+
+  private get frames(): SessionFrame[] {
+    return this.source === 'main' && this.mainFrames ? this.mainFrames : this.s.frames;
+  }
+
   private frameAt(t: number): SessionFrame | null {
-    const fr = this.s.frames;
+    const fr = this.frames;
     if (!fr.length) return null;
     let lo = 0;
     let hi = fr.length - 1;
@@ -229,9 +294,11 @@ export class Player {
     this.timeLabel.textContent = `${((this.t - t0) / 1000).toFixed(1)}秒`;
     this.chart.cursorT = this.t;
     this.chart.draw();
-    this.panel.update(f ? f.angles : null);
+    const single = new Set(f?.singleView ?? []);
+    this.panel.update(f ? f.angles : null, single);
     if (this.mode === '3d') {
-      if (f && this.view3d) this.view3d.setJoints(jointsByIndex(f.joints3d, this.s.jointIndices));
+      if (f && this.view3d)
+        this.view3d.setJoints(jointsByIndex(f.joints3d, this.s.jointIndices), undefined, single);
       return;
     }
     const { w, h: ch } = syncCanvasSize(this.overlay);
@@ -249,6 +316,7 @@ export class Player {
         ...fitContain(vw, vh, w, ch),
         lineWidth: 3 * dpr,
         radius: 4 * dpr,
+        single,
       });
     }
   }

@@ -4,7 +4,7 @@ import layout from '../../config/layout.json';
 import { DltFuser } from '../../web/src/fusion/fuser';
 import { FusionScheduler, processSequence } from '../../web/src/fusion/pipeline';
 import { computeAngles } from '../../web/src/metrics/angles';
-import { JOINT_INDICES } from '../../web/src/fusion/landmarks';
+import { JOINT_INDICES, LM, type Pose2D } from '../../web/src/fusion/landmarks';
 import type { Params } from '../../web/src/params';
 import { makeSequence, squatMotion } from '../synthetic/generator';
 
@@ -143,6 +143,71 @@ describe('3D統合（合成データ）', () => {
     expect(f.joints[25]).toBeNull();
     expect(f.jointErrPx[25]!).toBeGreaterThan(P.fusion.maxReprojPx);
     expect(f.joints[26]).not.toBeNull();
+  });
+});
+
+describe('片方のカメラだけで見えている関節', () => {
+  const seq = makeSequence({ durationS: 6, layout: preset, noise: { sigmaPx: 1 }, subPhaseMs: 0, seed: 11 });
+  const t0 = seq.main[0].t;
+  // 2〜4秒の間、副カメラで左膝と左足首が見えない
+  const HIDDEN: number[] = [LM.leftKnee, LM.leftAnkle];
+  const hiddenAt = (t: number) => t - t0 >= 2000 && t - t0 < 4000;
+  const run = (p: Params, singleView: boolean, hideIn: 'main' | 'sub' = 'sub') => {
+    const fuser = new DltFuser(seq.cams, { ...p.fusion, singleView });
+    return seq.main.map((m) => {
+      const main = m.pose!.map((x) => [...x]) as Pose2D;
+      const sub = seq.sub.find((s) => s.t === m.t)!.pose!.map((x) => [...x]) as Pose2D;
+      const hide = hideIn === 'main' ? main : sub;
+      if (hiddenAt(m.t)) for (const j of HIDDEN) hide[j] = [hide[j][0], hide[j][1], 0.1];
+      return fuser.process({ t: m.t, main, sub });
+    });
+  };
+
+  it.each([
+    ['sub', 'main'],
+    ['main', 'sub'],
+  ] as const)('%sカメラで隠れた関節を、もう一方（%s）だけで推定し、誤差が数cmに収まる', (hideIn, seen) => {
+    const frames = run(NO_FILTER, true, hideIn);
+    const errs: number[] = [];
+    frames.forEach((f, i) => {
+      if (!hiddenAt(f.t)) {
+        expect(f.source[LM.leftKnee]).toBe('both');
+        return;
+      }
+      for (const j of HIDDEN) {
+        expect(f.source[j], `${f.t - t0}ms ${j}`).toBe(seen);
+        const X = f.joints[j]!;
+        const T = seq.truth[i].joints[j];
+        errs.push(Math.hypot(X[0] - T[0], X[1] - T[1], X[2] - T[2]));
+      }
+    });
+    expect(errs.length).toBe(20 * HIDDEN.length);
+    expect(errs.reduce((a, b) => a + b, 0) / errs.length).toBeLessThan(0.02);
+    expect(Math.max(...errs)).toBeLessThan(0.05);
+  });
+
+  it('推定しない設定では、保持時間を過ぎたらnull', () => {
+    const frames = run(NO_FILTER, false);
+    const late = frames.filter((f) => f.t - t0 >= 2400 && f.t - t0 < 4000);
+    expect(late.length).toBeGreaterThan(0);
+    for (const f of late) {
+      expect(f.joints[LM.leftKnee]).toBeNull();
+      expect(f.source[LM.leftKnee]).toBeNull();
+    }
+  });
+
+  it('2台で見えている関節の値と品質情報は変わらない（平滑化あり）', () => {
+    const a = run(P, true);
+    const b = run(P, false);
+    a.forEach((fa, i) => {
+      const fb = b[i];
+      expect(fa.quality).toEqual(fb.quality);
+      for (const j of JOINT_INDICES) {
+        // 隠した関節も、2台で見えるようになった後は同じ値（平滑化をやり直すため）
+        if (HIDDEN.includes(j) && fa.t - t0 < 4000) continue;
+        expect(fa.joints[j], `${fa.t - t0}ms ${j}`).toEqual(fb.joints[j]);
+      }
+    });
   });
 });
 

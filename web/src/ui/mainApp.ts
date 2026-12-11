@@ -4,11 +4,10 @@ import type { AppConfig } from '../configLoader';
 import type { Camera } from '../fusion/camera';
 import { cameraCenter } from '../fusion/camera';
 import { DltFuser, type FusedFrame, type Fuser } from '../fusion/fuser';
-import { MonoFuser } from '../fusion/mono';
-import { fromFlat, JOINT_INDICES, requiredVisible, type Pose2D } from '../fusion/landmarks';
+import { fromFlat, JOINT_INDICES, type Pose2D } from '../fusion/landmarks';
+import { MonoEstimator, MonoFuser, type PoseWorld } from '../fusion/monocular';
 import { fuseFrame, FusionScheduler } from '../fusion/pipeline';
 import { NullFeedbackEngine, Speaker, type FeedbackEngine } from '../feedback';
-import type { Vec3 } from '../fusion/math';
 import { cameraAzimuthInBody, type Angles } from '../metrics/angles';
 import { Alarm } from '../monitor/alarm';
 import { ABORT_MESSAGES, AnomalyMonitor } from '../monitor/anomaly';
@@ -48,7 +47,7 @@ import { openExtrinsicsScreen } from './extrinsicsUi';
 import { openLayoutScreen } from './layoutScreen';
 import type { MainContext, SubInfo } from './mainContext';
 import { MetricsPanel } from './metricsPanel';
-import { openSessions, sendToServer } from './sessionsScreen';
+import { loadRecordName, openRecordName, openSessions, sendToServer } from './sessionsScreen';
 import { loadSubject, openSettings } from './settings';
 
 export class MainApp implements MainContext {
@@ -61,6 +60,8 @@ export class MainApp implements MainContext {
   layoutSel: LayoutSelection;
   private scheduler: FusionScheduler;
   private fuser: Fuser | null = null;
+  /** 主カメラ1台だけでの3D推定（2台での結果と比べるために記録する） */
+  private mono: MonoEstimator | null = null;
   private fusedListeners = new Set<(f: FusedFrame) => void>();
   private lastFused: FusedFrame | null = null;
   private lastAngles: Angles | null = null;
@@ -213,7 +214,7 @@ export class MainApp implements MainContext {
     this.peer.start();
     this.core.onPose = (f) => {
       if (this.cameraMode === 'single') this.fuseSingle(f.t, f.pose, f.world);
-      else this.scheduler.pushMain({ t: f.t, pose: f.pose, w: f.w, h: f.h });
+      else this.scheduler.pushMain({ t: f.t, pose: f.pose, world: f.world, w: f.w, h: f.h });
     };
     this.core.onCameraRestart = (reason) => {
       // 録画はカメラが途切れた時点で止まるので、そこまでの分をダウンロードできるようにする
@@ -305,10 +306,12 @@ export class MainApp implements MainContext {
     if (this.single) {
       const main = this.mainCamera();
       this.fuser = main ? new MonoFuser(main, this.cfg.params.fusion) : null;
+      this.mono = null;
       return;
     }
     const cams = this.cameras();
     this.fuser = cams ? new DltFuser(cams, this.cfg.params.fusion) : null;
+    this.mono = cams ? new MonoEstimator(cams.main, this.cfg.params.fusion) : null;
   }
 
   private mainCamera(): Camera | null {
@@ -339,18 +342,25 @@ export class MainApp implements MainContext {
         this.lastAngles = null;
         continue;
       }
-      const res = fuseFrame(this.fuser, this.cfg.params.metrics, r.main.t, r.main.pose, r.sub.pose);
+      const res = fuseFrame(
+        this.fuser,
+        this.cfg.params.metrics,
+        r.main.t,
+        r.main.pose,
+        r.sub.pose,
+        this.mono ? { est: this.mono, world: r.main.world } : undefined,
+      );
       this.onFrameFused(now, r.main.t, r.main.pose, res);
     }
   }
 
   /** 主カメラ1台のとき：副端末を待たずに、推論したフレームをそのまま統合する */
-  private fuseSingle(t: number, pose: Pose2D | null, world: Vec3[] | null): void {
+  private fuseSingle(t: number, pose: Pose2D | null, world: PoseWorld | null): void {
     if (!this.fuser) {
       this.lastAngles = null;
       return;
     }
-    const res = fuseFrame(this.fuser, this.cfg.params.metrics, t, pose, null, world);
+    const res = fuseFrame(this.fuser, this.cfg.params.metrics, t, pose, null, undefined, world);
     this.onFrameFused(nowMs(), t, pose, res);
   }
 
@@ -364,8 +374,10 @@ export class MainApp implements MainContext {
     this.lastAngles = frame.angles;
     this.fusedRate.tick(now);
     this.latency.push(nowMs() - t);
-    this.panel.update(frame.angles);
-    if (this.core.mode === '3d') this.view3d?.setJoints(joints.joints, joints.fresh);
+    const single = new Set(frame.singleView ?? []);
+    this.panel.update(frame.angles, single);
+    if (this.core.mode === '3d') this.view3d?.setJoints(joints.joints, joints.fresh, single);
+    this.core.singleViewJoints = single;
     this.core.invalidJoints = new Set(
       JOINT_INDICES.filter(
         (j) => mainPose && mainPose[j][2] >= this.cfg.params.fusion.minVisibility && !joints.fresh[j],
@@ -478,6 +490,7 @@ export class MainApp implements MainContext {
       aborted: null,
       subject: { id: subj.id, heightM: subj.heightM, note: subj.note },
       trial: { label: subj.trialLabel },
+      name: loadRecordName() || undefined,
       cameraMode: this.cameraMode,
       devices: {
         main: {
@@ -561,15 +574,12 @@ export class MainApp implements MainContext {
   private tickMonitor(): void {
     if (!this.measuring) return;
     const now = nowMs();
-    const minVis = this.cfg.params.fusion.minVisibility;
-    // 主カメラ1台のときは、副端末に関する項目（接続・可視度・fps・往復時間）は監視しない
+    // 主カメラ1台のときは、副端末に関する項目（接続・fps・往復時間）は監視しない
     const single = this.single;
     const r = this.monitor.update({
       now,
       channelOpen: single ? true : this.peer.channelsOpen,
       lastSubPoseAt: single ? now : this.lastSubPoseAt,
-      mainRequiredVisible: requiredVisible(this.core.lastPose, minVis),
-      subRequiredVisible: single ? null : requiredVisible(this.sub.lastPose, minVis),
       reprojErrPx: this.lastFused?.quality.reprojErrPx ?? null,
       mainFps: this.core.rate.rate(now),
       subFps: single ? null : this.subRate.rate(now),
@@ -673,6 +683,11 @@ export class MainApp implements MainContext {
         h(
           'div',
           { class: 'menu' },
+          h(
+            'button',
+            { class: 'btn', onclick: go(() => openRecordName()) },
+            `記録の名前：${loadRecordName() || '（なし）'}`,
+          ),
           h(
             'button',
             { class: 'btn', onclick: go(() => openSessions(this.cfg.params.fusion.minVisibility)) },

@@ -6,6 +6,14 @@ import { JOINT_INDICES, NUM_LANDMARKS, type Pose2D } from './landmarks';
 import type { Vec3 } from './math';
 import { decideSwap, type UndistortedPose } from './swap';
 import { reprojectionErrorPx, triangulateDLT } from './triangulate';
+import {
+  BoneLengths,
+  cameraRay,
+  estimateSingleView,
+  type JointSource,
+  type SingleViewCandidate,
+} from './singleView';
+import type { PoseWorld } from './monocular';
 import type { FusionParams } from '../params';
 
 export interface FuserInput {
@@ -14,12 +22,12 @@ export interface FuserInput {
   main: Pose2D | null;
   /** 主端末の時刻に合わせて補間済みの副端末の姿勢 */
   sub: Pose2D | null;
-  /** 主カメラのMediaPipeの3D座標（カメラの向き、m）。主カメラ1台の測定（MonoFuser）で使う */
-  mainWorld?: Vec3[] | null;
+  /** 主カメラのworld landmarks。主カメラ1台の測定（MonoFuser）で使う */
+  mainWorld?: PoseWorld | null;
 }
 
 export interface FusionQuality {
-  /** 有効な関節の再投影誤差の平均（画素）。有効な関節がなければnull */
+  /** 2台で三角測量した関節の再投影誤差の平均（画素）。なければnull。片方だけの関節は含めない */
   reprojErrPx: number | null;
   validJoints: number;
   swapApplied: boolean;
@@ -31,8 +39,10 @@ export interface FusedFrame {
   joints: (Vec3 | null)[];
   /** JOINT_INDICESの順 */
   joints3d: (Vec3 | null)[];
-  /** その関節が今回のフレームで直接三角測量されたか（保持した値ならfalse） */
+  /** その関節が今回のフレームで直接計算されたか（保持した値ならfalse） */
   fresh: boolean[];
+  /** 関節ごとの3D座標の求め方（MediaPipeの番号で引ける33点）。保持した値は保持元の求め方。nullなら欠損 */
+  source: (JointSource | null)[];
   /** 関節ごとの再投影誤差（画素）。計算しなかった関節はnull */
   jointErrPx: (number | null)[];
   quality: FusionQuality;
@@ -68,64 +78,48 @@ export function emptyFrame(t: number): FusedFrame {
     joints: new Array<Vec3 | null>(NUM_LANDMARKS).fill(null),
     joints3d: JOINT_INDICES.map(() => null),
     fresh: new Array<boolean>(NUM_LANDMARKS).fill(false),
+    source: new Array<JointSource | null>(NUM_LANDMARKS).fill(null),
     jointErrPx: new Array<number | null>(NUM_LANDMARKS).fill(null),
     quality: { reprojErrPx: null, validJoints: 0, swapApplied: false },
   };
 }
 
-/** 手順6・7：欠損の補完（直前の値の保持）と平滑化。DltFuser・MonoFuserで共通に使う */
-export class JointSmoother {
+export class DltFuser implements Fuser {
+  readonly name = 'dlt';
   private holds = new Map<number, HoldLast<Vec3>>();
   private filters = new Map<number, OneEuroFilter3>();
+  /** 保持している値の求め方 */
+  private heldSource = new Map<number, JointSource>();
+  /** 平滑化フィルタに今まで入れてきた値の求め方（変わったらフィルタをリセットする） */
+  private filterSource = new Map<number, JointSource>();
+  /** 前回の推定値（平滑化前）。片方だけの関節の奥行きを決めるのに使う */
+  private prev = new Map<number, Vec3>();
+  private bones = new BoneLengths();
 
-  constructor(private p: Pick<FusionParams, 'maxHoldMs' | 'oneEuro'>) {
+  constructor(
+    private cams: FuserCameras,
+    private p: FusionParams,
+  ) {
     this.reset();
   }
 
   reset(): void {
     this.holds.clear();
     this.filters.clear();
+    this.heldSource.clear();
+    this.filterSource.clear();
+    this.prev.clear();
+    this.bones.reset();
     for (const j of JOINT_INDICES) {
       this.holds.set(j, new HoldLast<Vec3>(this.p.maxHoldMs));
       this.filters.set(j, new OneEuroFilter3(this.p.oneEuro));
     }
   }
 
-  /** rawはMediaPipeの番号で引ける33点。結果をoutのjoints・joints3d・freshに書き込む */
-  apply(raw: (Vec3 | null)[], t: number, out: FusedFrame): void {
-    JOINT_INDICES.forEach((j, k) => {
-      const h = this.holds.get(j)!.update(raw[j], t);
-      const f = this.filters.get(j)!;
-      if (h.value === null) {
-        f.reset();
-        out.joints[j] = null;
-      } else {
-        out.joints[j] = f.filter(h.value, t);
-        out.fresh[j] = !h.held;
-      }
-      out.joints3d[k] = out.joints[j];
-    });
-  }
-}
-
-export class DltFuser implements Fuser {
-  readonly name = 'dlt';
-  private smoother: JointSmoother;
-
-  constructor(
-    private cams: FuserCameras,
-    private p: FusionParams,
-  ) {
-    this.smoother = new JointSmoother(p);
-  }
-
-  reset(): void {
-    this.smoother.reset();
-  }
-
   process(input: FuserInput): FusedFrame {
     const out = emptyFrame(input.t);
     const raw: (Vec3 | null)[] = new Array<Vec3 | null>(NUM_LANDMARKS).fill(null);
+    const src: (JointSource | null)[] = new Array<JointSource | null>(NUM_LANDMARKS).fill(null);
 
     if (input.main && input.sub) {
       // 手順2：歪み補正
@@ -161,14 +155,57 @@ export class DltFuser implements Fuser {
         out.jointErrPx[j] = Number.isFinite(e) ? e : null;
         if (!(e <= this.p.maxReprojPx)) continue;
         raw[j] = X;
+        src[j] = 'both';
         errs.push(e);
       }
+      // 品質情報（再投影誤差の平均・有効な関節の数）は2台で三角測量した関節だけで計算する
       out.quality.validJoints = errs.length;
       out.quality.reprojErrPx = errs.length ? errs.reduce((s, v) => s + v, 0) / errs.length : null;
+      this.bones.learn(raw, src);
+
+      // 手順5b：片方のカメラでしか見えていない関節（2台で見えていて外れ値になった関節は除く）
+      if (this.p.singleView !== false) {
+        const cands: SingleViewCandidate[] = [];
+        for (const j of JOINT_INDICES) {
+          const okM = um.pts[j][2] >= this.p.minVisibility;
+          const okS = us.pts[j][2] >= this.p.minVisibility;
+          if (okM === okS) continue;
+          const source = okM ? 'main' : 'sub';
+          const pt = okM ? um.pts[j] : us.pts[j];
+          const ray = cameraRay(pt[0], pt[1], this.cams[source].extr);
+          if (ray) cands.push({ j, source, ray });
+        }
+        estimateSingleView(cands, raw, src, this.bones, this.prev);
+      }
     }
 
     // 手順6・7：欠損の補完と平滑化
-    this.smoother.apply(raw, input.t, out);
+    JOINT_INDICES.forEach((j, k) => {
+      const h = this.holds.get(j)!.update(raw[j], input.t);
+      const f = this.filters.get(j)!;
+      if (h.value === null) {
+        f.reset();
+        this.filterSource.delete(j);
+        this.heldSource.delete(j);
+        this.prev.delete(j);
+        out.joints[j] = null;
+      } else {
+        if (!h.held) {
+          this.heldSource.set(j, src[j]!);
+          this.prev.set(j, h.value);
+        }
+        const s = this.heldSource.get(j)!;
+        // 求め方が変わったら平滑化をやり直す（片方だけの値が2台で測った値に混ざらないように）
+        if (this.filterSource.get(j) !== s) {
+          f.reset();
+          this.filterSource.set(j, s);
+        }
+        out.joints[j] = f.filter(h.value, input.t);
+        out.fresh[j] = !h.held;
+        out.source[j] = s;
+      }
+      out.joints3d[k] = out.joints[j];
+    });
     return out;
   }
 }

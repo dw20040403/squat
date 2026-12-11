@@ -14,6 +14,7 @@ export interface SessionMeta {
   source: Session['source'];
   subjectId?: string;
   trialLabel?: string;
+  name?: string;
   /** 撮影モード（ない場合は2台） */
   cameraMode?: CameraMode;
 }
@@ -89,6 +90,7 @@ export class SessionWriter {
       source: this.header.source,
       subjectId: this.header.subject?.id,
       trialLabel: this.header.trial?.label,
+      name: this.header.name || undefined,
       cameraMode: this.header.cameraMode,
     };
   }

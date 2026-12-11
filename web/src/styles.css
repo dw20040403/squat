@@ -7,6 +7,7 @@
   --accent: #22c55e;
   --warn: #f59e0b;
   --danger: #ef4444;
+  --single-view: #facc15;
   --left: #3b82f6;
   --right: #f97316;
   color-scheme: dark;
@@ -192,6 +193,9 @@ a {
 .metrics .m b {
   font-size: 20px;
   font-variant-numeric: tabular-nums;
+}
+.metrics .m b.single {
+  color: var(--single-view);
 }
 .metrics .m.L span {
   color: #93c5fd;
@@ -578,6 +582,15 @@ canvas.topview {
   width: 12px;
   height: 3px;
 }
+.legend .single-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--single-view);
+}
+.legend .single-note i {
+  background: var(--single-view);
+}
 .home {
   max-width: 560px;
   margin: 0 auto;
@@ -596,4 +609,21 @@ pre.code {
   border-radius: 6px;
   overflow: auto;
   font-size: 12px;
+}
+.player .source-switch {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.player .source-switch button {
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid #374151;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 13px;
+}
+.player .source-switch button.on {
+  background: #2563eb;
+  border-color: #2563eb;
 }

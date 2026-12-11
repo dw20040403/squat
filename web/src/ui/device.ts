@@ -6,7 +6,7 @@ import { loadIntrinsics } from '../configLoader';
 import type { AppConfig } from '../configLoader';
 import type { Intrinsics } from '../fusion/camera';
 import type { Pose2D } from '../fusion/landmarks';
-import type { Vec3 } from '../fusion/math';
+import type { PoseWorld } from '../fusion/monocular';
 import { MovingAverage, RateMeter } from '../monitor/fps';
 import { PoseEstimator, type Delegate } from '../pose/landmarker';
 import { drawSkeleton2D, fitContain, syncCanvasSize } from '../render/view2d';
@@ -20,8 +20,8 @@ export interface PoseFrame {
   /** 自分の時計（ms） */
   t: number;
   pose: Pose2D | null;
-  /** MediaPipeの3D座標（カメラの向き、m）。主カメラ1台の測定で使う */
-  world: Vec3[] | null;
+  /** world landmarks（主カメラ単体の3D推定に使う） */
+  world: PoseWorld | null;
   w: number;
   h: number;
   inferMs: number;
@@ -53,6 +53,8 @@ export class DeviceCore {
   /** カメラを自動で開き直したとき（理由つき）。録画中なら止まるので、画面で知らせる */
   onCameraRestart: (reason: string) => void = () => {};
   invalidJoints: Set<number> | undefined;
+  /** 片方のカメラだけで3D推定した関節（色を変えて描く） */
+  singleViewJoints: Set<number> | undefined;
   error: string | null = null;
   private recovering = false;
   private lastMediaTime = -1;
@@ -196,11 +198,10 @@ export class DeviceCore {
     const hh = this.video.videoHeight;
     const t0 = performance.now();
     let pose: Pose2D | null = null;
-    let world: Vec3[] | null = null;
+    let world: PoseWorld | null = null;
     try {
-      const r = this.est.detectFull(this.video, f.t - performance.timeOrigin, w, hh);
-      pose = r?.pose ?? null;
-      world = r?.world ?? null;
+      pose = this.est.detect(this.video, f.t - performance.timeOrigin, w, hh);
+      world = pose ? this.est.lastWorld : null;
     } catch (e) {
       this.error = (e as Error).message;
       console.error(e);
@@ -235,6 +236,7 @@ export class DeviceCore {
         lineWidth: 3 * dpr,
         radius: 4 * dpr,
         invalid: this.invalidJoints,
+        single: this.singleViewJoints,
       });
     }
     this.extraDraw?.(ctx, map);

@@ -28,5 +28,6 @@ export const KEYS = {
   delegate: 'squat.delegate',
   countdown: 'squat.countdown',
   cameraFacing: 'squat.cameraFacing',
+  recordName: 'squat.recordName',
   cameraMode: 'squat.cameraMode',
 } as const;

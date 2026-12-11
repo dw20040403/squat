@@ -3,7 +3,7 @@ import params from '../../config/params.json';
 import layout from '../../config/layout.json';
 import { JOINT_INDICES, LM } from '../../web/src/fusion/landmarks';
 import { matVec3, mid, sub, type Vec3 } from '../../web/src/fusion/math';
-import { MonoFuser } from '../../web/src/fusion/mono';
+import { MonoFuser, type PoseWorld } from '../../web/src/fusion/monocular';
 import { recomputeMonoFrames } from '../../web/src/fusion/pipeline';
 import { computeAngles } from '../../web/src/metrics/angles';
 import type { Params } from '../../web/src/params';
@@ -15,12 +15,12 @@ const preset = layout.presets.find((p) => p.id === layout.default)!;
 const NO_FILTER: Params = { ...P, fusion: { ...P.fusion, oneEuro: { minCutoff: 1e6, beta: 0, dCutoff: 1 } } };
 
 /** MediaPipeのworldLandmarksの代わり：腰の中点を原点にし、軸をカメラの向きにした3D座標 */
-function fakeWorld(J: Vec3[], R: number[][]): Vec3[] {
+function fakeWorld(J: Vec3[], R: number[][]): PoseWorld {
   const hip = mid(J[LM.leftHip], J[LM.rightHip]);
-  return J.map((X) => matVec3(R, sub(X, hip)));
+  return J.map((X) => [...matVec3(R, sub(X, hip)), 1] as [number, number, number, number]);
 }
 
-describe('主カメラ1台の統合（MonoFuser）', () => {
+describe('主カメラ1台の測定（MonoFuser）', () => {
   const seq = makeSequence({ durationS: 3, layout: preset, noise: { sigmaPx: 0 }, subPhaseMs: 0 });
   const cam = seq.cams.main;
 
