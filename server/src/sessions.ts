@@ -40,6 +40,8 @@ export interface ServerSessionMeta {
   subjectId?: string;
   trialLabel?: string;
   name?: string;
+  /** 撮影モード：dual＝2台、single＝主カメラ1台（ない場合は2台） */
+  cameraMode?: string;
   uploadedAt: number;
 }
 
@@ -220,6 +222,7 @@ export function createSessionsHandler(baseDir: string) {
           subjectId: subject?.id || undefined,
           trialLabel: trial?.label || undefined,
           name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 200) : undefined,
+          cameraMode: s.cameraMode === 'single' ? 'single' : 'dual',
           uploadedAt: Date.now(),
         };
         writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta));

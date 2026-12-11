@@ -7,6 +7,7 @@
 // 指標の計算には向きだけが効き、位置は3D表示のためだけに使う。副カメラのデータは一切使わない。
 
 import { undistortPixel, type Camera } from './camera';
+import { emptyFrame, type FusedFrame, type Fuser, type FuserInput } from './fuser';
 import { OneEuroFilter3, type OneEuroParams } from './filters';
 import { JOINT_INDICES, LM, NUM_LANDMARKS, type Pose2D } from './landmarks';
 import { matVec3, sub, transpose, type Mat3, type Vec3 } from './math';
@@ -83,5 +84,38 @@ export class MonoEstimator {
     if (!ray || !(ray.d[2] < -1e-6) || !(ray.C[2] > 0)) return null;
     const foot = pointOnRay(ray, -ray.C[2] / ray.d[2]);
     return sub(foot, rel[low]);
+  }
+}
+
+/**
+ * 主カメラ1台の測定（撮影モード：主カメラ1台）で使うFuser。MonoEstimatorの結果を、2台のときと同じ形で返す。
+ * 再投影誤差は2台の対応の確認に使うもので、1台では意味がないため計算しない（null）。
+ * 全関節が主カメラだけの推定なので、片方のカメラだけの関節（source）としては扱わない。
+ */
+export class MonoFuser implements Fuser {
+  readonly name = 'mono';
+  private est: MonoEstimator;
+
+  constructor(cam: Camera, p: { minVisibility: number; oneEuro: OneEuroParams }) {
+    this.est = new MonoEstimator(cam, p);
+  }
+
+  reset(): void {
+    this.est.reset();
+  }
+
+  process(input: FuserInput): FusedFrame {
+    const out = emptyFrame(input.t);
+    const m = this.est.process(input.t, input.main, input.mainWorld);
+    let n = 0;
+    JOINT_INDICES.forEach((j, k) => {
+      const X = m.joints[j];
+      out.joints[j] = X;
+      out.joints3d[k] = X;
+      out.fresh[j] = !!X;
+      if (X) n++;
+    });
+    out.quality.validJoints = n;
+    return out;
   }
 }

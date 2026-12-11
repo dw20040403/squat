@@ -1,11 +1,12 @@
 // 推論結果 → 統合 → 指標 の流れ。リアルタイム処理・オフライン処理・テストで共通に使う
 
+import type { Camera } from './camera';
 import { DltFuser, type Fuser, type FuserCameras } from './fuser';
 import { PoseBuffer, samplePoseAt, type SampleResult, type TimedPose } from './interp';
 import { JOINT_INDICES, type Pose2D } from './landmarks';
 import { computeAngles, roundAngles } from '../metrics/angles';
 import type { JointSource } from './singleView';
-import { MonoEstimator, type PoseWorld } from './monocular';
+import { MonoEstimator, MonoFuser, type PoseWorld } from './monocular';
 import type { FusionParams, MetricsParams, Params } from '../params';
 import type { SessionFrame } from '../record/session';
 
@@ -26,8 +27,10 @@ export function fuseFrame(
   main2d: Pose2D | null,
   sub2d: Pose2D | null,
   mono?: { est: MonoEstimator; world: PoseWorld | null | undefined },
+  /** 主カメラ1台の測定（MonoFuser）のとき：主カメラのworld landmarks。計算し直せるように記録する */
+  mainWorld?: PoseWorld | null,
 ): { frame: SessionFrame; joints: ReturnType<Fuser['process']> } {
-  const fused = fuser.process({ t, main: main2d, sub: sub2d });
+  const fused = fuser.process({ t, main: main2d, sub: sub2d, mainWorld });
   const angles = roundAngles(computeAngles(fused.joints, metricsParams));
   const singleView = singleViewJoints(fused.source);
   let mainOnly: SessionFrame['mainOnly'];
@@ -45,6 +48,7 @@ export function fuseFrame(
       quality: fused.quality,
       ...(singleView.length ? { singleView } : {}),
       ...(mainOnly ? { mainOnly } : {}),
+      ...(mainWorld ? { mainWorld } : {}),
     },
     joints: fused,
   };
@@ -87,6 +91,18 @@ export function recomputeFrames(
     const frame = fuseFrame(fuser, params.metrics, f.t, f.main2d, f.sub2d).frame;
     return f.mainOnly ? { ...frame, mainOnly: f.mainOnly } : frame;
   });
+}
+
+/** 主カメラ1台の記録（main2d・mainWorld）から指標を計算し直す */
+export function recomputeMonoFrames(
+  frames: readonly Pick<SessionFrame, 't' | 'main2d' | 'mainWorld'>[],
+  cam: Camera,
+  params: Pick<Params, 'fusion' | 'metrics'>,
+  fuser: Fuser = new MonoFuser(cam, params.fusion),
+): SessionFrame[] {
+  return frames.map(
+    (f) => fuseFrame(fuser, params.metrics, f.t, f.main2d, null, undefined, f.mainWorld ?? null).frame,
+  );
 }
 
 export { JOINT_INDICES };

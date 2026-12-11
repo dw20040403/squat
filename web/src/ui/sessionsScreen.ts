@@ -15,7 +15,7 @@ import {
   storageStatus,
   type SessionMeta,
 } from '../record/store';
-import { sessionToCsv, type Session } from '../record/session';
+import { CAMERA_MODE_LABEL, sessionCameraMode, sessionToCsv, type Session } from '../record/session';
 import { downloadBlob, downloadJson, downloadText, videoExt } from '../util/download';
 import { KEYS, loadJson, saveJson } from '../util/storage';
 import { clear, fmtDate, h, labeled, openSheet, toast } from './dom';
@@ -32,7 +32,8 @@ export function openPlayback(
   minVisibility: number,
   opts: PlayerOptions = {},
 ): void {
-  openSheet(s.name ? `再生 ${s.name}（${s.id}）` : `再生 ${s.id}`, (body, sheet) => {
+  const single = sessionCameraMode(s) === 'single' ? '（主カメラ1台）' : '';
+  openSheet(s.name ? `再生 ${s.name}（${s.id}）${single}` : `再生 ${s.id}${single}`, (body, sheet) => {
     const p = new Player(s, video, minVisibility, opts);
     body.appendChild(p.el);
     body.appendChild(
@@ -208,6 +209,7 @@ export async function renderSessionList(
     else if (!items.length) list.appendChild(h('p', { class: 'note' }, '一致する記録がありません'));
     const tbl = h('table', {});
     for (const m of items) {
+      const mode = sessionCameraMode(m);
       const dur = m.endedAt
         ? ((m.endedAt - m.startedAt) / 1000).toFixed(1) + '秒'
         : '（記録中または異常終了）';
@@ -219,7 +221,13 @@ export async function renderSessionList(
             'td',
             {},
             m.name ? h('div', { style: 'font-weight:600' }, m.name) : null,
-            h('div', m.name ? { class: 'note' } : {}, fmtDate(m.startedAt)),
+            h(
+              'div',
+              m.name ? { class: 'note' } : {},
+              fmtDate(m.startedAt),
+              ' ',
+              h('span', { class: `badge ${mode}` }, CAMERA_MODE_LABEL[mode]),
+            ),
             h(
               'div',
               { class: 'note' },

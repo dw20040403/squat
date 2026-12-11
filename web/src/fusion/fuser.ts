@@ -13,6 +13,7 @@ import {
   type JointSource,
   type SingleViewCandidate,
 } from './singleView';
+import type { PoseWorld } from './monocular';
 import type { FusionParams } from '../params';
 
 export interface FuserInput {
@@ -21,6 +22,8 @@ export interface FuserInput {
   main: Pose2D | null;
   /** 主端末の時刻に合わせて補間済みの副端末の姿勢 */
   sub: Pose2D | null;
+  /** 主カメラのworld landmarks。主カメラ1台の測定（MonoFuser）で使う */
+  mainWorld?: PoseWorld | null;
 }
 
 export interface FusionQuality {

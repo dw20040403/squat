@@ -4,6 +4,8 @@ import { KEYS, loadJson, saveJson } from '../util/storage';
 import type { CameraFacing } from '../capture/camera';
 import { FACING_LABEL, intrinsicsName, stripFacing, type DeviceCore } from './device';
 import { clear, h, labeled, openSheet, toast } from './dom';
+import { saveCameraMode } from './calibState';
+import type { CameraMode } from '../record/session';
 
 export interface SubjectInfo {
   id: string;
@@ -15,7 +17,19 @@ export interface SubjectInfo {
 export const loadSubject = (): SubjectInfo =>
   loadJson<SubjectInfo>(KEYS.subject, { id: 'S01', heightM: null, note: '', trialLabel: 'normal' });
 
-export function openSettings(core: DeviceCore, opts: { main: boolean; onChanged?: () => void }): void {
+export interface SettingsOptions {
+  main: boolean;
+  onChanged?: () => void;
+  /** 主端末：撮影モード（2台／主カメラ1台）の切り替え */
+  cameraMode?: {
+    value: () => CameraMode;
+    /** 測定中は切り替えられない */
+    locked: () => boolean;
+    set: (m: CameraMode) => void;
+  };
+}
+
+export function openSettings(core: DeviceCore, opts: SettingsOptions): void {
   openSheet('設定', async (body) => {
     body.appendChild(h('p', { class: 'note' }, '読み込み中…'));
     const list = await listIntrinsics();
@@ -86,6 +100,42 @@ export function openSettings(core: DeviceCore, opts: { main: boolean; onChanged?
       opts.onChanged?.();
       toast(`内部パラメータを ${core.deviceName} にしました`);
     });
+    // 撮影モード（主端末）：2台で三角測量するか、主カメラ1台で測定するか
+    const cm = opts.cameraMode;
+    if (cm) {
+      const modeSel = h(
+        'select',
+        { disabled: cm.locked() },
+        h('option', { value: 'dual', selected: cm.value() === 'dual' }, '2台で撮影（主カメラ＋副カメラ）'),
+        h('option', { value: 'single', selected: cm.value() === 'single' }, '1台で撮影（主カメラのみ）'),
+      );
+      const modeNote = h('p', { class: 'note' }, '');
+      const showModeNote = () => {
+        modeNote.textContent =
+          modeSel.value === 'single'
+            ? '主カメラの映像だけで測定します。副端末との接続・時刻同期は不要です。外部校正は主カメラだけで行います。奥行きは1台の映像からの推定になるため、指標の精度は2台より低くなります。記録には「主カメラ1台」と記録され、PCの記録の確認画面にも表示されます。'
+            : '主カメラと副カメラの2台で三角測量します。副端末との接続・時刻同期と、2台での外部校正が必要です。';
+      };
+      modeSel.addEventListener('change', () => {
+        if (cm.locked()) {
+          modeSel.value = cm.value();
+          return void toast('測定中は切り替えられません');
+        }
+        const m = modeSel.value as CameraMode;
+        saveCameraMode(m);
+        cm.set(m);
+        showModeNote();
+        toast(m === 'single' ? '主カメラ1台で測定します' : '2台で測定します');
+      });
+      showModeNote();
+      body.append(
+        h('h3', {}, '撮影モード'),
+        labeled('撮影に使うカメラ', modeSel),
+        modeNote,
+        cm.locked() ? h('p', { class: 'note' }, '測定中は切り替えられません') : '',
+      );
+    }
+
     body.append(
       h('h3', {}, 'この端末'),
       labeled('使うカメラ', facingSel),

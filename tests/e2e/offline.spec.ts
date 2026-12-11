@@ -146,7 +146,12 @@ test('動画からの推論の流れが最後まで動く（人の映ってい�
       extrinsics: s.devices.main.extrinsics,
       videoSize: [360, 640],
     },
-    sub: { deviceName: 'sub', intrinsics: intr, extrinsics: s.devices.sub.extrinsics, videoSize: [360, 640] },
+    sub: {
+      deviceName: 'sub',
+      intrinsics: intr,
+      extrinsics: s.devices.sub!.extrinsics,
+      videoSize: [360, 640],
+    },
     layout: { planned: null, measured: null },
   };
   const ext = vids[0].mime.includes('webm') ? 'webm' : 'mp4';

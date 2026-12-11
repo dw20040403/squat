@@ -1,7 +1,7 @@
 // 外部校正の結果とカメラ配置の設定（主端末のlocalStorageに保存する）
 import type { Extrinsics, Intrinsics } from '../fusion/camera';
 import type { LayoutCamera, LayoutConfig } from '../params';
-import type { MeasuredLayout } from '../record/session';
+import type { CameraMode, MeasuredLayout } from '../record/session';
 import { KEYS, loadJson, saveJson } from '../util/storage';
 
 export interface StoredCamCalib {
@@ -16,8 +16,10 @@ export interface StoredCamCalib {
 export interface StoredCalibration {
   savedAt: number;
   main: StoredCamCalib;
-  sub: StoredCamCalib;
-  measured: MeasuredLayout;
+  /** 主カメラ1台で校正したときはnull */
+  sub: StoredCamCalib | null;
+  /** 2台の配置の実測（主カメラ1台で校正したときはnull） */
+  measured: MeasuredLayout | null;
 }
 
 export interface LayoutSelection {
@@ -37,6 +39,11 @@ export function loadLayoutSelection(cfg: LayoutConfig): LayoutSelection {
   return { presetId: p.id, main: { ...p.main }, sub: { ...p.sub } };
 }
 export const saveLayoutSelection = (l: LayoutSelection): void => saveJson(KEYS.layout, l);
+
+/** 撮影モード（主端末の設定）：dual＝2台、single＝主カメラ1台 */
+export const loadCameraMode = (): CameraMode =>
+  loadJson<CameraMode>(KEYS.cameraMode, 'dual') === 'single' ? 'single' : 'dual';
+export const saveCameraMode = (m: CameraMode): void => saveJson(KEYS.cameraMode, m);
 
 /** オフラインモードで使う calibration.json（spec 5.10.1） */
 export interface CalibrationFile {

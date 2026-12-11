@@ -9,6 +9,7 @@ import type { DeviceCore } from './device';
 import type { MainContext } from './mainContext';
 import { clear, fmtNum, h, openSheet, toast } from './dom';
 import { openLayoutScreen } from './layoutScreen';
+import type { StoredCalibration } from './calibState';
 
 let detectorCache: Promise<LoadedDetector> | null = null;
 
@@ -64,18 +65,27 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
       clear(result);
       runBtn.disabled = true;
       try {
-        if (!ctx.peer.channelsOpen) throw new Error('副端末と接続されていません');
-        status.textContent = '両端末でマーカーを検出しています…';
-        const subP = ctx.requestSubExtrinsics(30_000);
+        const single = ctx.cameraMode === 'single';
+        if (!single && !ctx.peer.channelsOpen) throw new Error('副端末と接続されていません');
+        status.textContent = single
+          ? '主端末でマーカーを検出しています…'
+          : '両端末でマーカーを検出しています…';
+        const subP = single ? null : ctx.requestSubExtrinsics(30_000);
+        // 主端末の検出中に副端末の失敗が先に届いても、未処理の拒否にならないようにする
+        subP?.catch(() => {});
         const mainR = await detectExtrinsics(
           ctx.core,
           ctx.cfg.board,
           (s) => (status.textContent = `主端末：${s}`),
         );
+        if (!subP) {
+          showSingle(mainR);
+          return;
+        }
         status.textContent = '副端末の結果を待っています…';
         const subR = await subP;
         const measured = measuredLayout(mainR.result.extr, { R: subR.R, t: subR.t });
-        const calib = {
+        const calib: StoredCalibration = {
           savedAt: Date.now(),
           main: {
             deviceName: ctx.core.deviceName,
@@ -125,7 +135,7 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
                 h('td', {}, '副端末'),
                 h('td', { class: 'num' }, fmtNum(subR.reprojErrPx, 2, 'px')),
                 h('td', {}, String(subR.markers ?? '')),
-                h('td', {}, calib.sub.method),
+                h('td', {}, calib.sub!.method),
               ),
             ),
             h(
@@ -164,7 +174,7 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
         }
         v3.setCameras([
           { label: 'main', extr: calib.main.extr, color: 0x3b82f6 },
-          { label: 'sub', extr: calib.sub.extr, color: 0xf97316 },
+          { label: 'sub', extr: calib.sub!.extr, color: 0xf97316 },
         ]);
         v3.preset('top');
         result.appendChild(view);
@@ -175,12 +185,87 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
         runBtn.disabled = false;
       }
     };
+    /** 主カメラ1台のとき：主端末の結果だけを表示・保存する */
+    const showSingle = (mainR: Awaited<ReturnType<typeof detectExtrinsics>>) => {
+      const calib: StoredCalibration = {
+        savedAt: Date.now(),
+        main: {
+          deviceName: ctx.core.deviceName,
+          extr: mainR.result.extr,
+          reprojErrPx: mainR.result.reprojErrPx,
+          videoSize: [ctx.core.cam!.width, ctx.core.cam!.height],
+          markers: mainR.result.markers,
+          method: `${mainR.detector.detector.name}/${mainR.result.method}`,
+        },
+        sub: null,
+        measured: null,
+      };
+      status.textContent = '';
+      result.append(
+        h(
+          'table',
+          {},
+          h(
+            'tr',
+            {},
+            h('th', {}, ''),
+            h('th', { class: 'num' }, '再投影誤差'),
+            h('th', {}, 'マーカー'),
+            h('th', {}, '方式'),
+          ),
+          h(
+            'tr',
+            {},
+            h('td', {}, '主端末'),
+            h('td', { class: 'num' }, fmtNum(mainR.result.reprojErrPx, 2, 'px')),
+            h('td', {}, mainR.result.markers.join(',')),
+            h('td', {}, calib.main.method),
+          ),
+        ),
+        h(
+          'p',
+          { class: 'note' },
+          '主カメラ1台の校正です（副カメラは使いません）。2台で測定するときは、2台の設定にしてからやり直してください。',
+        ),
+        mainR.detector.fallbackReason
+          ? h(
+              'div',
+              { class: 'warnbox' },
+              `OpenCV.jsが使えなかったため js-aruco2 を使いました：${mainR.detector.fallbackReason}`,
+            )
+          : '',
+        h(
+          'div',
+          { class: 'row' },
+          h(
+            'button',
+            {
+              class: 'btn primary',
+              onclick: () => {
+                ctx.saveCalib(calib);
+                toast('外部校正の結果を保存しました');
+              },
+            },
+            '保存',
+          ),
+        ),
+      );
+      if (!v3) {
+        view.replaceChildren();
+        v3 = new View3D(view);
+      }
+      v3.setCameras([{ label: 'main', extr: calib.main.extr, color: 0x3b82f6 }]);
+      v3.preset('top');
+      result.appendChild(view);
+    };
     const runBtn = h('button', { class: 'btn primary', onclick: () => void run() }, '検出して計算');
     body.append(
       h(
         'p',
         { class: 'note' },
-        '床に置いたArUcoマーカーボード（config/board.json）を2台から同時に撮影し、各カメラの位置と向きを求めます。ボード全体が2台の画面に入っていることを確認してください。',
+        ctx.cameraMode === 'single'
+          ? '床に置いたArUcoマーカーボード（config/board.json）を主カメラで撮影し、カメラの位置と向きを求めます（撮影モード：主カメラ1台）。ボード全体が画面に入っていることを確認してください。'
+          : '床に置いたArUcoマーカーボード（config/board.json）を2台から同時に撮影し、各カメラの位置と向きを求めます。ボード全体が2台の画面に入っていることを確認してください。',
       ),
       runBtn,
       status,
@@ -191,7 +276,7 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
         h(
           'p',
           { class: 'note' },
-          `保存済みの校正：${new Date(ctx.calib.savedAt).toLocaleString()}（主 ${ctx.calib.main.reprojErrPx.toFixed(2)}px、副 ${ctx.calib.sub.reprojErrPx.toFixed(2)}px）`,
+          `保存済みの校正：${new Date(ctx.calib.savedAt).toLocaleString()}（主 ${ctx.calib.main.reprojErrPx.toFixed(2)}px、${ctx.calib.sub ? `副 ${ctx.calib.sub.reprojErrPx.toFixed(2)}px` : '主カメラ1台'}）`,
         ),
       );
     sheet.onClose = () => v3?.dispose();

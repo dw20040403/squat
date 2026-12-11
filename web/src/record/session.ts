@@ -4,6 +4,7 @@ import type { Extrinsics, Intrinsics } from '../fusion/camera';
 import type { Pose2D } from '../fusion/landmarks';
 import { round } from '../fusion/landmarks';
 import type { Vec3 } from '../fusion/math';
+import type { PoseWorld } from '../fusion/monocular';
 import { METRIC_KEYS, metricDigits, singleViewMetrics, type Angles } from '../metrics/angles';
 import type { LayoutCamera, Params } from '../params';
 
@@ -31,7 +32,7 @@ export interface MeasuredLayout {
 
 export interface SessionLayout {
   presetId: string | null;
-  planned: { main: LayoutCamera; sub: LayoutCamera } | null;
+  planned: { main: LayoutCamera; sub: LayoutCamera | null } | null;
   measured: MeasuredLayout | null;
 }
 
@@ -46,6 +47,8 @@ export interface SessionFrame {
   singleView?: number[];
   /** 主端末のカメラ1台だけで推定した3D関節と指標（2台での結果と比べるため）。なければ省略 */
   mainOnly?: MainOnlyResult;
+  /** 主カメラ1台の測定のとき：主カメラのworld landmarks（33点）。計算し直すために記録する */
+  mainWorld?: PoseWorld | null;
 }
 
 export interface MainOnlyResult {
@@ -53,6 +56,18 @@ export interface MainOnlyResult {
   joints3d: (Vec3 | null)[];
   angles: Angles;
 }
+
+/** 撮影に使ったカメラ：dual＝2台（三角測量）、single＝主カメラ1台（単眼の3D推定） */
+export type CameraMode = 'dual' | 'single';
+
+/** セッションの撮影モード（項目がない古い記録は2台） */
+export const sessionCameraMode = (s: Pick<Session, 'cameraMode'>): CameraMode =>
+  s.cameraMode === 'single' ? 'single' : 'dual';
+
+export const CAMERA_MODE_LABEL: Record<CameraMode, string> = {
+  dual: '2台',
+  single: '主カメラ1台',
+};
 
 export interface SessionVideoInfo {
   /** 録画開始時刻（主時計、ms） */
@@ -71,7 +86,10 @@ export interface Session {
   trial: { label: string };
   /** 測定記録の名前（メニューの「記録の名前」で付ける。なければ省略） */
   name?: string;
-  devices: { main: DeviceInfo; sub: DeviceInfo };
+  /** 撮影モード（拡張項目。ない場合は2台） */
+  cameraMode?: CameraMode;
+  /** 主カメラ1台のときsubはnull */
+  devices: { main: DeviceInfo; sub: DeviceInfo | null };
   layout: SessionLayout | null;
   params: Params | Record<string, unknown>;
   jointIndices: number[];
@@ -111,6 +129,14 @@ export function toRecordFrame(f: SessionFrame): SessionFrame {
     ...(f.singleView?.length ? { singleView: [...f.singleView] } : {}),
     ...(f.mainOnly
       ? { mainOnly: { joints3d: f.mainOnly.joints3d.map(r3d), angles: f.mainOnly.angles } }
+      : {}),
+    ...(f.mainWorld
+      ? {
+          mainWorld: f.mainWorld.map(
+            ([x, y, z, v]) =>
+              [round(x, 4), round(y, 4), round(z, 4), round(v, 3)] as [number, number, number, number],
+          ),
+        }
       : {}),
   };
 }

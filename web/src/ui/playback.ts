@@ -4,7 +4,7 @@ import { emptyAngles } from '../metrics/angles';
 import { MetricsChart } from '../render/chart';
 import { drawSkeleton2D, fitContain, syncCanvasSize } from '../render/view2d';
 import { View3D } from '../render/view3d';
-import type { Session, SessionFrame } from '../record/session';
+import { sessionCameraMode, type Session, type SessionFrame } from '../record/session';
 import { h } from './dom';
 import { modeButtons, type DisplayMode } from './device';
 import { MetricsPanel } from './metricsPanel';
@@ -166,9 +166,20 @@ export class Player {
     });
     // 再生バーはグラフの真上に置き、グラフの時間軸をつまみの動く範囲に合わせる
     const seekRow = h('div', { class: 'seekrow' }, this.seek);
+    // 主カメラ1台の記録は、2台の記録と区別できるように画面の上に表示する
+    const single = sessionCameraMode(s) === 'single';
+    const modeNote = single
+      ? h(
+          'div',
+          { class: 'warnbox camera-mode-note' },
+          h('span', { class: 'badge single' }, '主カメラ1台'),
+          ' 主カメラ1台だけで測定した記録です。3Dの関節位置と指標は1台の映像からの推定で、2台で三角測量した記録より精度が低くなります。',
+        )
+      : null;
     this.el = h(
       'div',
       { class: `player${opts.panelBeside ? ' panel-beside' : ''}` },
+      modeNote,
       opts.panelBeside ? h('div', { class: 'stage-row' }, this.panel.el, this.stage) : this.stage,
       h('div', { class: 'controls' }, this.playBtn, speed, this.timeLabel, sourceSwitch, this.sourceNote),
       seekRow,
@@ -202,7 +213,9 @@ export class Player {
       this.view3d = new View3D(this.view3dEl);
       this.view3d.setCameras([
         { label: 'main', extr: this.s.devices.main.extrinsics, color: 0x3b82f6 },
-        { label: 'sub', extr: this.s.devices.sub.extrinsics, color: 0xf97316 },
+        ...(this.s.devices.sub
+          ? [{ label: 'sub', extr: this.s.devices.sub.extrinsics, color: 0xf97316 }]
+          : []),
       ]);
     }
     this.render();

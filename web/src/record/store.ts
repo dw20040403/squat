@@ -1,5 +1,5 @@
 // IndexedDBへの保存（spec 5.8）。フレームはまとめて書き込み、映像はBlobで保存する
-import type { AbortInfo, Session, SessionFrame } from './session';
+import type { AbortInfo, CameraMode, Session, SessionFrame } from './session';
 
 const DB_NAME = 'squat';
 const DB_VERSION = 1;
@@ -15,6 +15,8 @@ export interface SessionMeta {
   subjectId?: string;
   trialLabel?: string;
   name?: string;
+  /** 撮影モード（ない場合は2台） */
+  cameraMode?: CameraMode;
 }
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -89,6 +91,7 @@ export class SessionWriter {
       subjectId: this.header.subject?.id,
       trialLabel: this.header.trial?.label,
       name: this.header.name || undefined,
+      cameraMode: this.header.cameraMode,
     };
   }
 

@@ -22,28 +22,34 @@ export function openCalibCheck(ctx: MainContext): void {
       out.appendChild(h('tr', {}, h('td', {}, label), v));
       return v;
     };
-    const cErr = row('再投影誤差の平均（直近30フレーム）');
+    // 主カメラ1台のとき（または副カメラの校正がないとき）は、再投影誤差と副カメラの項目を出さない
+    const single = ctx.cameraMode === 'single' || !ctx.calib.sub;
+    const cErr = single ? h('td') : row('再投影誤差の平均（直近30フレーム）');
     const cValid = row('有効な関節の数');
     const cHeight = row('足首から肩までの高さ（m）');
     const cAzM = row('主カメラの方位角（体の正面基準）');
-    const cAzS = row('副カメラの方位角（体の正面基準）');
-    const cSwap = row('左右の入れ替え');
+    const cAzS = single ? h('td') : row('副カメラの方位角（体の正面基準）');
+    const cSwap = single ? h('td') : row('左右の入れ替え');
     const planned = ctx.layoutSel;
     body.append(
       h(
         'p',
         { class: 'note' },
-        'ボードを取り除き、被験者に計測位置で正面を向いて立ってもらいます。再投影誤差の平均が5px程度以下なら良好です。体の正面を基準にしたカメラの方位角で、想定と違う向きに立っていないか確認できます。',
+        single
+          ? 'ボードを取り除き、被験者に計測位置で正面を向いて立ってもらいます（撮影モード：主カメラ1台。3Dは1台の映像からの推定です）。足首から肩までの高さと、体の正面を基準にしたカメラの方位角で、想定と違う向きに立っていないか確認できます。'
+          : 'ボードを取り除き、被験者に計測位置で正面を向いて立ってもらいます。再投影誤差の平均が5px程度以下なら良好です。体の正面を基準にしたカメラの方位角で、想定と違う向きに立っていないか確認できます。',
       ),
       out,
       h(
         'p',
         { class: 'note' },
-        `設定の方位角：主 ${planned.main.azimuthDeg}°、副 ${planned.sub.azimuthDeg}°`,
+        single
+          ? `設定の方位角：主 ${planned.main.azimuthDeg}°`
+          : `設定の方位角：主 ${planned.main.azimuthDeg}°、副 ${planned.sub.azimuthDeg}°`,
       ),
     );
     const cm = cameraCenter(ctx.calib.main.extr);
-    const cs = cameraCenter(ctx.calib.sub.extr);
+    const cs = ctx.calib.sub ? cameraCenter(ctx.calib.sub.extr) : null;
     const off = ctx.onFused((f: FusedFrame) => {
       if (f.quality.reprojErrPx !== null) err.push(f.quality.reprojErrPx);
       const J = f.joints;
@@ -58,7 +64,7 @@ export function openCalibCheck(ctx: MainContext): void {
       cValid.textContent = `${f.quality.validJoints} / 23`;
       cHeight.textContent = fmtNum(height.value, 2);
       const azm = cameraAzimuthInBody(J, cm);
-      const azs = cameraAzimuthInBody(J, cs);
+      const azs = cs ? cameraAzimuthInBody(J, cs) : null;
       cAzM.textContent =
         azm === null
           ? '—'
