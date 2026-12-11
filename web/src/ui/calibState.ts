@@ -22,7 +22,11 @@ export interface StoredCalibration {
   measured: MeasuredLayout | null;
 }
 
+/** カメラ配置の「フリー」：見本の配置を使わない（図に見本のカメラを出さず、実測との比較もしない） */
+export const FREE_LAYOUT_ID = 'free';
+
 export interface LayoutSelection {
+  /** プリセットのID。手で入力した場合はnull、フリーはFREE_LAYOUT_ID */
   presetId: string | null;
   main: LayoutCamera;
   sub: LayoutCamera;
@@ -39,6 +43,8 @@ export function loadLayoutSelection(cfg: LayoutConfig): LayoutSelection {
   return { presetId: p.id, main: { ...p.main }, sub: { ...p.sub } };
 }
 export const saveLayoutSelection = (l: LayoutSelection): void => saveJson(KEYS.layout, l);
+
+export const isFreeLayout = (l: Pick<LayoutSelection, 'presetId'>): boolean => l.presetId === FREE_LAYOUT_ID;
 
 /** 撮影モード（主端末の設定）：dual＝2台、single＝主カメラ1台 */
 export const loadCameraMode = (): CameraMode =>

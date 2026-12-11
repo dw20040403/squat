@@ -6,6 +6,7 @@ import { cameraAzimuthInBody } from '../metrics/angles';
 import { MovingAverage } from '../monitor/fps';
 import { wrapDeg } from '../calib/layout';
 import type { MainContext } from './mainContext';
+import { isFreeLayout } from './calibState';
 import { fmtNum, h, openSheet } from './dom';
 
 export function openCalibCheck(ctx: MainContext): void {
@@ -30,7 +31,8 @@ export function openCalibCheck(ctx: MainContext): void {
     const cAzM = row('主カメラの方位角（体の正面基準）');
     const cAzS = single ? h('td') : row('副カメラの方位角（体の正面基準）');
     const cSwap = single ? h('td') : row('左右の入れ替え');
-    const planned = ctx.layoutSel;
+    // フリー（見本なし）のときは、設定との差を出さない
+    const planned = isFreeLayout(ctx.layoutSel) ? null : ctx.layoutSel;
     body.append(
       h(
         'p',
@@ -43,9 +45,11 @@ export function openCalibCheck(ctx: MainContext): void {
       h(
         'p',
         { class: 'note' },
-        single
-          ? `設定の方位角：主 ${planned.main.azimuthDeg}°`
-          : `設定の方位角：主 ${planned.main.azimuthDeg}°、副 ${planned.sub.azimuthDeg}°`,
+        !planned
+          ? '配置：フリー（見本の配置との比較はしません）'
+          : single
+            ? `設定の方位角：主 ${planned.main.azimuthDeg}°`
+            : `設定の方位角：主 ${planned.main.azimuthDeg}°、副 ${planned.sub.azimuthDeg}°`,
       ),
     );
     const cm = cameraCenter(ctx.calib.main.extr);
@@ -68,11 +72,15 @@ export function openCalibCheck(ctx: MainContext): void {
       cAzM.textContent =
         azm === null
           ? '—'
-          : `${azm.toFixed(0)}°（設定との差 ${wrapDeg(azm - planned.main.azimuthDeg).toFixed(0)}°）`;
+          : planned
+            ? `${azm.toFixed(0)}°（設定との差 ${wrapDeg(azm - planned.main.azimuthDeg).toFixed(0)}°）`
+            : `${azm.toFixed(0)}°`;
       cAzS.textContent =
         azs === null
           ? '—'
-          : `${azs.toFixed(0)}°（設定との差 ${wrapDeg(azs - planned.sub.azimuthDeg).toFixed(0)}°）`;
+          : planned
+            ? `${azs.toFixed(0)}°（設定との差 ${wrapDeg(azs - planned.sub.azimuthDeg).toFixed(0)}°）`
+            : `${azs.toFixed(0)}°`;
       cSwap.textContent = f.quality.swapApplied ? 'あり' : 'なし';
     });
     sheet.onClose = off;

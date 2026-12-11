@@ -28,6 +28,11 @@ export function crossingAngleDeg(a: LayoutCamera, b: LayoutCamera): number {
   return Math.abs(wrapDeg(a.azimuthDeg - b.azimuthDeg));
 }
 
+/** 外部校正の結果から、1台のカメラの実測の位置（方位角・距離・高さ）を求める */
+export function cameraLayout(extr: Extrinsics): LayoutCamera {
+  return positionToLayout(cameraCenter(extr) as [number, number, number]);
+}
+
 /** 外部校正の結果から、実測の配置を求める */
 export function measuredLayout(main: Extrinsics, sub: Extrinsics): MeasuredLayout {
   const m = positionToLayout(cameraCenter(main) as [number, number, number]);
