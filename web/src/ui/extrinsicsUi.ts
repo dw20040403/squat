@@ -1,14 +1,14 @@
 // 外部校正の流れ（spec 5.4.2、plan フェーズ4 手順6）
 import { loadDetector, type DetectorPreference, type LoadedDetector } from '../calib/aruco';
 import { estimateExtrinsics, grabFrame, type ExtrinsicsResult } from '../calib/extrinsics';
-import { measuredLayout } from '../calib/layout';
+import { cameraLayout, measuredLayout } from '../calib/layout';
 import type { BoardConfig } from '../params';
 import { View3D } from '../render/view3d';
 import { KEYS, loadJson } from '../util/storage';
 import type { DeviceCore } from './device';
 import type { MainContext } from './mainContext';
 import { clear, fmtNum, h, openSheet, toast } from './dom';
-import { openLayoutScreen } from './layoutScreen';
+import { describePosition, openLayoutScreen } from './layoutScreen';
 import type { StoredCalibration } from './calibState';
 
 let detectorCache: Promise<LoadedDetector> | null = null;
@@ -141,7 +141,7 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
             h(
               'p',
               {},
-              `実測の配置：主 ${measured.main.azimuthDeg.toFixed(1)}° ${measured.main.distanceM.toFixed(2)}m 高さ${measured.main.heightM.toFixed(2)}m ／ 副 ${measured.sub.azimuthDeg.toFixed(1)}° ${measured.sub.distanceM.toFixed(2)}m 高さ${measured.sub.heightM.toFixed(2)}m ／ 交差角 ${measured.crossingAngleDeg.toFixed(1)}°`,
+              `実測の配置：${describePosition('主', measured.main)} ／ ${describePosition('副', measured.sub)} ／ 交差角 ${measured.crossingAngleDeg.toFixed(1)}°`,
             ),
             mainR.detector.fallbackReason
               ? h(
@@ -222,6 +222,7 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
             h('td', {}, calib.main.method),
           ),
         ),
+        h('p', {}, `実測の配置：${describePosition('主', cameraLayout(calib.main.extr))}`),
         h(
           'p',
           { class: 'note' },
@@ -248,6 +249,7 @@ export function openExtrinsicsScreen(ctx: MainContext): void {
             },
             '保存',
           ),
+          h('button', { class: 'btn', onclick: () => openLayoutScreen(ctx) }, '配置と比較'),
         ),
       );
       if (!v3) {

@@ -33,6 +33,7 @@ import { openCalibCheck } from './calibCheck';
 import {
   loadCalibration,
   loadCameraMode,
+  isFreeLayout,
   loadLayoutSelection,
   saveCalibration,
   saveLayoutSelection,
@@ -298,6 +299,7 @@ export class MainApp implements MainContext {
     this.lastAngles = null;
     this.rebuildFuser();
     this.updateCameras3d();
+    this.renderLayoutButton();
     this.renderStatus();
   }
 
@@ -510,7 +512,9 @@ export class MainApp implements MainContext {
       },
       layout: {
         presetId: this.layoutSel.presetId,
-        planned: { main: this.layoutSel.main, sub: single ? null : this.layoutSel.sub },
+        planned: isFreeLayout(this.layoutSel)
+          ? null
+          : { main: this.layoutSel.main, sub: single ? null : this.layoutSel.sub },
         measured: single ? null : this.calib!.measured,
       },
       params: this.cfg.params,
@@ -668,7 +672,10 @@ export class MainApp implements MainContext {
         extrinsics: this.calib.sub.extr,
         videoSize: this.calib.sub.videoSize,
       },
-      layout: { planned: this.layoutSel, measured: this.calib.measured },
+      layout: {
+        planned: isFreeLayout(this.layoutSel) ? null : this.layoutSel,
+        measured: this.calib.measured,
+      },
     };
     downloadJson(f, 'calibration.json');
   }
@@ -752,10 +759,16 @@ export class MainApp implements MainContext {
   private renderLayoutButton(): void {
     if (!this.el?.layoutBtn) return;
     const l = this.layoutSel;
+    if (isFreeLayout(l)) {
+      this.el.layoutBtn.textContent = '配置：フリー';
+      return;
+    }
     const p = this.cfg.layout.presets.find((x) => x.id === l.presetId);
     this.el.layoutBtn.textContent = p
       ? `配置：${p.label}`
-      : `配置：手入力（主${l.main.azimuthDeg}°/副${l.sub.azimuthDeg}°）`;
+      : this.single
+        ? `配置：手入力（主${l.main.azimuthDeg}°）`
+        : `配置：手入力（主${l.main.azimuthDeg}°/副${l.sub.azimuthDeg}°）`;
   }
 
   // ---- 状態の表示 ----

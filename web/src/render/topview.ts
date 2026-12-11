@@ -1,11 +1,13 @@
-// カメラ配置を上から見た図（spec 5.4.4）：被験者、2台のカメラ、視線、交差角
+// カメラ配置を上から見た図（spec 5.4.4）：被験者、カメラ（2台または主カメラ1台）、視線、交差角
 import { crossingAngleDeg, layoutToPosition } from '../calib/layout';
 import type { LayoutCamera } from '../params';
 import { syncCanvasSize } from './view2d';
 
 export interface TopViewData {
-  planned: { main: LayoutCamera; sub: LayoutCamera };
-  measured?: { main: LayoutCamera; sub: LayoutCamera } | null;
+  /** 見本（設定）の配置。フリーのときはnull（見本のカメラを描かない）。subがnullなら主カメラだけ */
+  planned: { main: LayoutCamera; sub: LayoutCamera | null } | null;
+  /** 外部校正による実測の配置。subがnullなら主カメラだけ */
+  measured?: { main: LayoutCamera; sub: LayoutCamera | null } | null;
 }
 
 export function drawTopView(canvas: HTMLCanvasElement, d: TopViewData): void {
@@ -17,10 +19,10 @@ export function drawTopView(canvas: HTMLCanvasElement, d: TopViewData): void {
   const maxD =
     Math.max(
       3,
-      d.planned.main.distanceM,
-      d.planned.sub.distanceM,
+      d.planned?.main.distanceM ?? 0,
+      d.planned?.sub?.distanceM ?? 0,
       d.measured?.main.distanceM ?? 0,
-      d.measured?.sub.distanceM ?? 0,
+      d.measured?.sub?.distanceM ?? 0,
     ) * 1.2;
   const s = Math.min(w, h) / 2 / maxD;
   const cx = w / 2;
@@ -70,15 +72,23 @@ export function drawTopView(canvas: HTMLCanvasElement, d: TopViewData): void {
     else ctx.fill();
     ctx.fillText(label, px + 10 * dpr, py + 4 * dpr);
   };
-  drawCam(d.planned.main, '#3b82f6', `主 ${d.planned.main.azimuthDeg.toFixed(0)}°`, false);
-  drawCam(d.planned.sub, '#f97316', `副 ${d.planned.sub.azimuthDeg.toFixed(0)}°`, false);
-  if (d.measured) {
-    drawCam(d.measured.main, '#93c5fd', '主(実測)', true);
-    drawCam(d.measured.sub, '#fdba74', '副(実測)', true);
+  const pl = d.planned;
+  if (pl) {
+    drawCam(pl.main, '#3b82f6', `主 ${pl.main.azimuthDeg.toFixed(0)}°`, false);
+    if (pl.sub) drawCam(pl.sub, '#f97316', `副 ${pl.sub.azimuthDeg.toFixed(0)}°`, false);
+  }
+  const me = d.measured;
+  if (me) {
+    // 見本がない（フリー）ときは、実測の位置だけを角度つきで描く
+    drawCam(me.main, '#93c5fd', pl ? '主(実測)' : `主(実測) ${me.main.azimuthDeg.toFixed(0)}°`, true);
+    if (me.sub)
+      drawCam(me.sub, '#fdba74', pl ? '副(実測)' : `副(実測) ${me.sub.azimuthDeg.toFixed(0)}°`, true);
   }
   ctx.fillStyle = '#e5e7eb';
   ctx.font = `${13 * dpr}px sans-serif`;
-  ctx.fillText(`交差角 ${crossingAngleDeg(d.planned.main, d.planned.sub).toFixed(0)}°`, 8 * dpr, 18 * dpr);
-  if (d.measured)
-    ctx.fillText(`実測 ${crossingAngleDeg(d.measured.main, d.measured.sub).toFixed(1)}°`, 8 * dpr, 36 * dpr);
+  const lines: string[] = [];
+  if (pl?.sub) lines.push(`交差角 ${crossingAngleDeg(pl.main, pl.sub).toFixed(0)}°`);
+  if (me?.sub) lines.push(`実測 ${crossingAngleDeg(me.main, me.sub).toFixed(1)}°`);
+  if (!pl) lines.push('フリー（見本なし）');
+  lines.forEach((t, i) => ctx.fillText(t, 8 * dpr, (18 + 18 * i) * dpr));
 }

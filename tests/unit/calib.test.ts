@@ -4,6 +4,7 @@ import layoutCfg from '../../config/layout.json';
 import { projectPoint, cameraCenter } from '../../web/src/fusion/camera';
 import { solvePlanarPnP, type Correspondence } from '../../web/src/calib/pnp';
 import {
+  cameraLayout,
   compareLayout,
   crossingAngleDeg,
   layoutWarnings,
@@ -113,6 +114,13 @@ describe('カメラ配置', () => {
     const diffs = compareLayout(front, m, layoutCfg.tolerance);
     expect(diffs).toHaveLength(1);
     expect(diffs[0]).toMatchObject({ role: 'sub', item: 'azimuthDeg' });
+  });
+  it('1台のカメラの実測の位置（主カメラ1台の外部校正）', () => {
+    const a = lookAtCamera({ azimuthDeg: 5, distanceM: 2.2, heightM: 0.9 }, SYNTH_INTRINSICS('a'));
+    const m = cameraLayout(a.extr);
+    expect(m.azimuthDeg).toBeCloseTo(5, 6);
+    expect(m.distanceM).toBeCloseTo(2.2, 6);
+    expect(m.heightM).toBeCloseTo(0.9, 6);
   });
   it('誤差の目安', () => {
     const e = triangulationErrorEstimate(5, 1050, 2.5, 90);
