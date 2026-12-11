@@ -31,7 +31,7 @@ export interface MeasuredLayout {
 
 export interface SessionLayout {
   presetId: string | null;
-  planned: { main: LayoutCamera; sub: LayoutCamera } | null;
+  planned: { main: LayoutCamera; sub: LayoutCamera | null } | null;
   measured: MeasuredLayout | null;
 }
 
@@ -42,7 +42,21 @@ export interface SessionFrame {
   joints3d: (Vec3 | null)[];
   angles: Angles;
   quality: { reprojErrPx: number | null; validJoints: number; swapApplied: boolean };
+  /** 主カメラ1台の測定のとき：MediaPipeの3D座標（33点、カメラの向き、m）。計算し直すために記録する */
+  mainWorld?: Vec3[] | null;
 }
+
+/** 撮影に使ったカメラ：dual＝2台（三角測量）、single＝主カメラ1台（単眼の3D推定） */
+export type CameraMode = 'dual' | 'single';
+
+/** セッションの撮影モード（項目がない古い記録は2台） */
+export const sessionCameraMode = (s: Pick<Session, 'cameraMode'>): CameraMode =>
+  s.cameraMode === 'single' ? 'single' : 'dual';
+
+export const CAMERA_MODE_LABEL: Record<CameraMode, string> = {
+  dual: '2台',
+  single: '主カメラ1台',
+};
 
 export interface SessionVideoInfo {
   /** 録画開始時刻（主時計、ms） */
@@ -59,7 +73,10 @@ export interface Session {
   aborted: AbortInfo | null;
   subject: { id: string; heightM: number | null; note: string };
   trial: { label: string };
-  devices: { main: DeviceInfo; sub: DeviceInfo };
+  /** 撮影モード（拡張項目。ない場合は2台） */
+  cameraMode?: CameraMode;
+  /** 主カメラ1台のときsubはnull */
+  devices: { main: DeviceInfo; sub: DeviceInfo | null };
   layout: SessionLayout | null;
   params: Params | Record<string, unknown>;
   jointIndices: number[];
@@ -94,6 +111,7 @@ export function toRecordFrame(f: SessionFrame): SessionFrame {
       validJoints: f.quality.validJoints,
       swapApplied: f.quality.swapApplied,
     },
+    ...(f.mainWorld ? { mainWorld: f.mainWorld.map((p) => p.map((v) => round(v, 4)) as Vec3) } : {}),
   };
 }
 

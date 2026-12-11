@@ -1,6 +1,9 @@
 // 推論結果 → 統合 → 指標 の流れ。リアルタイム処理・オフライン処理・テストで共通に使う
 
+import type { Camera } from './camera';
 import { DltFuser, type Fuser, type FuserCameras } from './fuser';
+import type { Vec3 } from './math';
+import { MonoFuser } from './mono';
 import { PoseBuffer, samplePoseAt, type SampleResult, type TimedPose } from './interp';
 import { JOINT_INDICES, type Pose2D } from './landmarks';
 import { computeAngles, roundAngles } from '../metrics/angles';
@@ -14,13 +17,14 @@ export function fuseFrame(
   t: number,
   main2d: Pose2D | null,
   sub2d: Pose2D | null,
+  mainWorld: Vec3[] | null = null,
 ): { frame: SessionFrame; joints: ReturnType<Fuser['process']> } {
-  const fused = fuser.process({ t, main: main2d, sub: sub2d });
+  const fused = fuser.process({ t, main: main2d, sub: sub2d, mainWorld });
   const angles = roundAngles(computeAngles(fused.joints, metricsParams));
-  return {
-    frame: { t, main2d, sub2d, joints3d: fused.joints3d, angles, quality: fused.quality },
-    joints: fused,
-  };
+  const frame: SessionFrame = { t, main2d, sub2d, joints3d: fused.joints3d, angles, quality: fused.quality };
+  // 主カメラ1台のときは、計算し直せるようにMediaPipeの3D座標も記録する
+  if (mainWorld) frame.mainWorld = mainWorld;
+  return { frame, joints: fused };
 }
 
 export function sampleOptions(p: FusionParams) {
@@ -54,6 +58,16 @@ export function recomputeFrames(
   fuser: Fuser = new DltFuser(cams, params.fusion),
 ): SessionFrame[] {
   return frames.map((f) => fuseFrame(fuser, params.metrics, f.t, f.main2d, f.sub2d).frame);
+}
+
+/** 主カメラ1台の記録（main2d・mainWorld）から指標を計算し直す */
+export function recomputeMonoFrames(
+  frames: readonly Pick<SessionFrame, 't' | 'main2d' | 'mainWorld'>[],
+  cam: Camera,
+  params: Pick<Params, 'fusion' | 'metrics'>,
+  fuser: Fuser = new MonoFuser(cam, params.fusion),
+): SessionFrame[] {
+  return frames.map((f) => fuseFrame(fuser, params.metrics, f.t, f.main2d, null, f.mainWorld ?? null).frame);
 }
 
 export { JOINT_INDICES };

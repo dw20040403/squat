@@ -14,6 +14,8 @@ export interface FuserInput {
   main: Pose2D | null;
   /** 主端末の時刻に合わせて補間済みの副端末の姿勢 */
   sub: Pose2D | null;
+  /** 主カメラのMediaPipeの3D座標（カメラの向き、m）。主カメラ1台の測定（MonoFuser）で使う */
+  mainWorld?: Vec3[] | null;
 }
 
 export interface FusionQuality {
@@ -71,15 +73,12 @@ export function emptyFrame(t: number): FusedFrame {
   };
 }
 
-export class DltFuser implements Fuser {
-  readonly name = 'dlt';
+/** 手順6・7：欠損の補完（直前の値の保持）と平滑化。DltFuser・MonoFuserで共通に使う */
+export class JointSmoother {
   private holds = new Map<number, HoldLast<Vec3>>();
   private filters = new Map<number, OneEuroFilter3>();
 
-  constructor(
-    private cams: FuserCameras,
-    private p: FusionParams,
-  ) {
+  constructor(private p: Pick<FusionParams, 'maxHoldMs' | 'oneEuro'>) {
     this.reset();
   }
 
@@ -90,6 +89,38 @@ export class DltFuser implements Fuser {
       this.holds.set(j, new HoldLast<Vec3>(this.p.maxHoldMs));
       this.filters.set(j, new OneEuroFilter3(this.p.oneEuro));
     }
+  }
+
+  /** rawはMediaPipeの番号で引ける33点。結果をoutのjoints・joints3d・freshに書き込む */
+  apply(raw: (Vec3 | null)[], t: number, out: FusedFrame): void {
+    JOINT_INDICES.forEach((j, k) => {
+      const h = this.holds.get(j)!.update(raw[j], t);
+      const f = this.filters.get(j)!;
+      if (h.value === null) {
+        f.reset();
+        out.joints[j] = null;
+      } else {
+        out.joints[j] = f.filter(h.value, t);
+        out.fresh[j] = !h.held;
+      }
+      out.joints3d[k] = out.joints[j];
+    });
+  }
+}
+
+export class DltFuser implements Fuser {
+  readonly name = 'dlt';
+  private smoother: JointSmoother;
+
+  constructor(
+    private cams: FuserCameras,
+    private p: FusionParams,
+  ) {
+    this.smoother = new JointSmoother(p);
+  }
+
+  reset(): void {
+    this.smoother.reset();
   }
 
   process(input: FuserInput): FusedFrame {
@@ -137,18 +168,7 @@ export class DltFuser implements Fuser {
     }
 
     // 手順6・7：欠損の補完と平滑化
-    JOINT_INDICES.forEach((j, k) => {
-      const h = this.holds.get(j)!.update(raw[j], input.t);
-      const f = this.filters.get(j)!;
-      if (h.value === null) {
-        f.reset();
-        out.joints[j] = null;
-      } else {
-        out.joints[j] = f.filter(h.value, input.t);
-        out.fresh[j] = !h.held;
-      }
-      out.joints3d[k] = out.joints[j];
-    });
+    this.smoother.apply(raw, input.t, out);
     return out;
   }
 }

@@ -6,6 +6,7 @@ import { loadIntrinsics } from '../configLoader';
 import type { AppConfig } from '../configLoader';
 import type { Intrinsics } from '../fusion/camera';
 import type { Pose2D } from '../fusion/landmarks';
+import type { Vec3 } from '../fusion/math';
 import { MovingAverage, RateMeter } from '../monitor/fps';
 import { PoseEstimator, type Delegate } from '../pose/landmarker';
 import { drawSkeleton2D, fitContain, syncCanvasSize } from '../render/view2d';
@@ -19,6 +20,8 @@ export interface PoseFrame {
   /** 自分の時計（ms） */
   t: number;
   pose: Pose2D | null;
+  /** MediaPipeの3D座標（カメラの向き、m）。主カメラ1台の測定で使う */
+  world: Vec3[] | null;
   w: number;
   h: number;
   inferMs: number;
@@ -193,8 +196,11 @@ export class DeviceCore {
     const hh = this.video.videoHeight;
     const t0 = performance.now();
     let pose: Pose2D | null = null;
+    let world: Vec3[] | null = null;
     try {
-      pose = this.est.detect(this.video, f.t - performance.timeOrigin, w, hh);
+      const r = this.est.detectFull(this.video, f.t - performance.timeOrigin, w, hh);
+      pose = r?.pose ?? null;
+      world = r?.world ?? null;
     } catch (e) {
       this.error = (e as Error).message;
       console.error(e);
@@ -203,7 +209,7 @@ export class DeviceCore {
     this.inferMs.push(ms);
     this.rate.tick(nowMs());
     this.lastPose = pose;
-    this.lastFrame = { t: f.t, pose, w, h: hh, inferMs: ms };
+    this.lastFrame = { t: f.t, pose, world, w, h: hh, inferMs: ms };
     this.draw();
     this.onPose(this.lastFrame);
   }

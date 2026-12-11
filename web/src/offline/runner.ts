@@ -3,11 +3,17 @@
 import type { Camera } from '../fusion/camera';
 import type { TimedPose } from '../fusion/interp';
 import { JOINT_INDICES } from '../fusion/landmarks';
-import { processSequence, recomputeFrames } from '../fusion/pipeline';
+import { processSequence, recomputeFrames, recomputeMonoFrames } from '../fusion/pipeline';
 import { measuredLayout } from '../calib/layout';
 import type { Params } from '../params';
 import { PoseEstimator, type Delegate } from '../pose/landmarker';
-import { sessionIdFromTime, toRecordFrame, type Session, type SessionFrame } from '../record/session';
+import {
+  sessionCameraMode,
+  sessionIdFromTime,
+  toRecordFrame,
+  type Session,
+  type SessionFrame,
+} from '../record/session';
 import type { CalibrationFile, RecordingMeta } from '../ui/calibState';
 
 export interface Inferred2D {
@@ -208,20 +214,41 @@ function sessionFrom(
 
 /** 記録したセッションのJSONから、統合と指標だけを計算し直す（推論は行わない） */
 export function recomputeSession(s: Session, params: Params): Session {
+  if (sessionCameraMode(s) === 'single') return recomputeSingleSession(s, params);
   const mi = s.devices.main.intrinsics;
-  const si = s.devices.sub.intrinsics;
+  const si = s.devices.sub?.intrinsics;
   const me = s.devices.main.extrinsics;
-  const se = s.devices.sub.extrinsics;
+  const se = s.devices.sub?.extrinsics;
   if (!mi || !si || !me || !se) throw new Error('セッションに内部・外部パラメータがありません');
   const cams = { main: { intr: mi, extr: me }, sub: { intr: si, extr: se } };
   const frames = recomputeFrames(s.frames, cams, params).map(toRecordFrame);
   return sessionFrom(frames, cams, params, {
     startedAt: s.startedAt,
-    deviceNames: [s.devices.main.deviceName, s.devices.sub.deviceName],
-    videoSizes: [s.devices.main.videoSize, s.devices.sub.videoSize],
+    deviceNames: [s.devices.main.deviceName, s.devices.sub!.deviceName],
+    videoSizes: [s.devices.main.videoSize, s.devices.sub!.videoSize],
     planned: null,
     offline: { offsetMs: 0, stepMs: 0, sourceFiles: [`session-${s.id}.json`] },
     video: s.video ?? null,
     base: s,
   });
+}
+
+/** 主カメラ1台のセッション：記録したMediaPipeの3D座標から指標を計算し直す */
+function recomputeSingleSession(s: Session, params: Params): Session {
+  const intr = s.devices.main.intrinsics;
+  const extr = s.devices.main.extrinsics;
+  if (!intr || !extr) throw new Error('セッションに主カメラの内部・外部パラメータがありません');
+  if (!s.frames.some((f) => f.mainWorld))
+    throw new Error('主カメラ1台のセッションに3D座標（mainWorld）が記録されていません');
+  const frames = recomputeMonoFrames(s.frames, { intr, extr }, params).map(toRecordFrame);
+  return {
+    ...s,
+    id: `${s.id}-re`,
+    source: 'offline',
+    endedAt: frames.length ? frames[frames.length - 1].t : s.startedAt,
+    aborted: null,
+    params,
+    frames,
+    offline: { offsetMs: 0, stepMs: 0, sourceFiles: [`session-${s.id}.json`] },
+  };
 }

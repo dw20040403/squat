@@ -4,9 +4,11 @@ import type { AppConfig } from '../configLoader';
 import type { Camera } from '../fusion/camera';
 import { cameraCenter } from '../fusion/camera';
 import { DltFuser, type FusedFrame, type Fuser } from '../fusion/fuser';
+import { MonoFuser } from '../fusion/mono';
 import { fromFlat, JOINT_INDICES, requiredVisible, type Pose2D } from '../fusion/landmarks';
 import { fuseFrame, FusionScheduler } from '../fusion/pipeline';
 import { NullFeedbackEngine, Speaker, type FeedbackEngine } from '../feedback';
+import type { Vec3 } from '../fusion/math';
 import { cameraAzimuthInBody, type Angles } from '../metrics/angles';
 import { Alarm } from '../monitor/alarm';
 import { ABORT_MESSAGES, AnomalyMonitor } from '../monitor/anomaly';
@@ -15,7 +17,14 @@ import { respondSync, type SyncReq } from '../net/clockSync';
 import type { CtrlMsg, ExtrinsicsMsg, PoseMsg } from '../net/messages';
 import { PeerLink, type PeerState } from '../net/peer';
 import { SessionWriter, storageStatus } from '../record/store';
-import { sessionIdFromTime, toRecordFrame, type AbortInfo, type Session } from '../record/session';
+import {
+  CAMERA_MODE_LABEL,
+  sessionIdFromTime,
+  toRecordFrame,
+  type AbortInfo,
+  type CameraMode,
+  type Session,
+} from '../record/session';
 import { View3D } from '../render/view3d';
 import { nowMs } from '../util/clock';
 import { downloadBlob, downloadJson, videoExt } from '../util/download';
@@ -24,6 +33,7 @@ import { openCalibCapture } from './calibCapture';
 import { openCalibCheck } from './calibCheck';
 import {
   loadCalibration,
+  loadCameraMode,
   loadLayoutSelection,
   saveCalibration,
   saveLayoutSelection,
@@ -46,6 +56,8 @@ export class MainApp implements MainContext {
   readonly peer = new PeerLink('main');
   sub: SubInfo = { deviceName: null, intr: null, videoSize: null, status: null, lastPose: null };
   calib: StoredCalibration | null = loadCalibration();
+  /** 撮影モード：dual＝2台、single＝主カメラ1台（設定で切り替える） */
+  cameraMode: CameraMode = loadCameraMode();
   layoutSel: LayoutSelection;
   private scheduler: FusionScheduler;
   private fuser: Fuser | null = null;
@@ -199,7 +211,10 @@ export class MainApp implements MainContext {
     this.peer.onPose = (m) => this.onSubPose(m);
     this.peer.onCtrl = (m) => this.onCtrl(m);
     this.peer.start();
-    this.core.onPose = (f) => this.scheduler.pushMain({ t: f.t, pose: f.pose, w: f.w, h: f.h });
+    this.core.onPose = (f) => {
+      if (this.cameraMode === 'single') this.fuseSingle(f.t, f.pose, f.world);
+      else this.scheduler.pushMain({ t: f.t, pose: f.pose, w: f.w, h: f.h });
+    };
     this.core.onCameraRestart = (reason) => {
       // 録画はカメラが途切れた時点で止まるので、そこまでの分をダウンロードできるようにする
       if (this.testRecorder.active) {
@@ -269,14 +284,40 @@ export class MainApp implements MainContext {
     }
   }
 
+  get single(): boolean {
+    return this.cameraMode === 'single';
+  }
+
+  /** 設定で撮影モードを切り替えたとき */
+  setCameraMode(m: CameraMode): void {
+    if (this.measuring || m === this.cameraMode) return;
+    this.cameraMode = m;
+    this.scheduler.clear();
+    this.lastFused = null;
+    this.lastAngles = null;
+    this.rebuildFuser();
+    this.updateCameras3d();
+    this.renderStatus();
+  }
+
   /** 校正の状態から統合処理を作り直す */
   private rebuildFuser(): void {
+    if (this.single) {
+      const main = this.mainCamera();
+      this.fuser = main ? new MonoFuser(main, this.cfg.params.fusion) : null;
+      return;
+    }
     const cams = this.cameras();
     this.fuser = cams ? new DltFuser(cams, this.cfg.params.fusion) : null;
   }
 
+  private mainCamera(): Camera | null {
+    if (!this.calib || !this.core.intr) return null;
+    return { intr: this.core.intr, extr: this.calib.main.extr };
+  }
+
   private cameras(): { main: Camera; sub: Camera } | null {
-    if (!this.calib || !this.core.intr || !this.sub.intr) return null;
+    if (!this.calib?.sub || !this.core.intr || !this.sub.intr) return null;
     return {
       main: { intr: this.core.intr, extr: this.calib.main.extr },
       sub: { intr: this.sub.intr, extr: this.calib.sub.extr },
@@ -286,7 +327,7 @@ export class MainApp implements MainContext {
   private updateCameras3d(): void {
     this.view3d?.setCameras([
       { label: 'main', extr: this.calib?.main.extr ?? null, color: 0x3b82f6 },
-      { label: 'sub', extr: this.calib?.sub.extr ?? null, color: 0xf97316 },
+      ...(this.single ? [] : [{ label: 'sub', extr: this.calib?.sub?.extr ?? null, color: 0xf97316 }]),
     ]);
   }
 
@@ -298,36 +339,52 @@ export class MainApp implements MainContext {
         this.lastAngles = null;
         continue;
       }
-      const { frame, joints } = fuseFrame(
-        this.fuser,
-        this.cfg.params.metrics,
-        r.main.t,
-        r.main.pose,
-        r.sub.pose,
-      );
-      this.lastFused = joints;
-      this.lastAngles = frame.angles;
-      this.fusedRate.tick(now);
-      this.latency.push(nowMs() - r.main.t);
-      this.panel.update(frame.angles);
-      if (this.core.mode === '3d') this.view3d?.setJoints(joints.joints, joints.fresh);
-      this.core.invalidJoints = new Set(
-        JOINT_INDICES.filter(
-          (j) => r.main.pose && r.main.pose[j][2] >= this.cfg.params.fusion.minVisibility && !joints.fresh[j],
-        ),
-      );
-      if (this.measuring && this.writer) {
-        this.writer.add(toRecordFrame(frame));
-        this.feedback.update(frame.t, frame.angles, joints);
-      }
-      for (const cb of this.fusedListeners) cb(joints);
+      const res = fuseFrame(this.fuser, this.cfg.params.metrics, r.main.t, r.main.pose, r.sub.pose);
+      this.onFrameFused(now, r.main.t, r.main.pose, res);
     }
+  }
+
+  /** 主カメラ1台のとき：副端末を待たずに、推論したフレームをそのまま統合する */
+  private fuseSingle(t: number, pose: Pose2D | null, world: Vec3[] | null): void {
+    if (!this.fuser) {
+      this.lastAngles = null;
+      return;
+    }
+    const res = fuseFrame(this.fuser, this.cfg.params.metrics, t, pose, null, world);
+    this.onFrameFused(nowMs(), t, pose, res);
+  }
+
+  private onFrameFused(
+    now: number,
+    t: number,
+    mainPose: Pose2D | null,
+    { frame, joints }: ReturnType<typeof fuseFrame>,
+  ): void {
+    this.lastFused = joints;
+    this.lastAngles = frame.angles;
+    this.fusedRate.tick(now);
+    this.latency.push(nowMs() - t);
+    this.panel.update(frame.angles);
+    if (this.core.mode === '3d') this.view3d?.setJoints(joints.joints, joints.fresh);
+    this.core.invalidJoints = new Set(
+      JOINT_INDICES.filter(
+        (j) => mainPose && mainPose[j][2] >= this.cfg.params.fusion.minVisibility && !joints.fresh[j],
+      ),
+    );
+    if (this.measuring && this.writer) {
+      this.writer.add(toRecordFrame(frame));
+      this.feedback.update(frame.t, frame.angles, joints);
+    }
+    for (const cb of this.fusedListeners) cb(joints);
   }
 
   // ---- 測定の開始・停止 ----
   /** 開始できない理由（spec 5.9） */
   startBlockers(): string[] {
+    if (this.single) return this.startBlockersSingle();
     const r: string[] = [];
+    if (this.calib && !this.calib.sub)
+      r.push('外部校正が主カメラ1台のときのものです（2台で外部校正をやり直してください）');
     if (!this.peer.channelsOpen) r.push('副端末と接続されていません');
     if (!this.core.intr) r.push(`主端末の内部パラメータ（${this.core.deviceName}）がありません`);
     if (this.peer.channelsOpen && !this.sub.intr)
@@ -357,11 +414,34 @@ export class MainApp implements MainContext {
       r.push(
         `外部校正のときと主端末のカメラ・deviceNameが違います（${this.calib.main.deviceName} → ${this.core.deviceName}）`,
       );
-    if (this.calib && this.sub.deviceName && this.calib.sub.deviceName !== this.sub.deviceName)
+    if (this.calib?.sub && this.sub.deviceName && this.calib.sub.deviceName !== this.sub.deviceName)
       r.push(
         `外部校正のときと副端末のカメラ・deviceNameが違います（${this.calib.sub.deviceName} → ${this.sub.deviceName}）`,
       );
     if (this.peer.channelsOpen && !this.sub.status?.synced) r.push('時刻同期が終わっていません');
+    return r;
+  }
+
+  /** 主カメラ1台のときに開始できない理由（副端末との接続・時刻同期は不要） */
+  private startBlockersSingle(): string[] {
+    const r: string[] = [];
+    if (!this.core.intr) r.push(`主端末の内部パラメータ（${this.core.deviceName}）がありません`);
+    if (!this.calib) r.push('外部校正がまだです');
+    if (this.core.intr && !this.core.resolutionOk)
+      r.push(
+        `主端末の解像度（${this.core.cam?.width}×${this.core.cam?.height}）が校正時（${this.core.intr.imageSize.join('×')}）と一致しません`,
+      );
+    if (
+      this.calib &&
+      this.core.cam &&
+      (this.calib.main.videoSize[0] !== this.core.cam.width ||
+        this.calib.main.videoSize[1] !== this.core.cam.height)
+    )
+      r.push('外部校正のときと主端末の解像度が違います');
+    if (this.calib && this.calib.main.deviceName !== this.core.deviceName)
+      r.push(
+        `外部校正のときと主端末のカメラ・deviceNameが違います（${this.calib.main.deviceName} → ${this.core.deviceName}）`,
+      );
     return r;
   }
 
@@ -386,7 +466,9 @@ export class MainApp implements MainContext {
     }
     const startedAt = nowMs();
     const subj = loadSubject();
-    const cams = this.cameras()!;
+    const single = this.single;
+    const mainCam = this.mainCamera()!;
+    const cams = single ? null : this.cameras()!;
     const header: Omit<Session, 'frames'> = {
       version: 1,
       id: sessionIdFromTime(startedAt),
@@ -396,24 +478,27 @@ export class MainApp implements MainContext {
       aborted: null,
       subject: { id: subj.id, heightM: subj.heightM, note: subj.note },
       trial: { label: subj.trialLabel },
+      cameraMode: this.cameraMode,
       devices: {
         main: {
           deviceName: this.core.deviceName,
-          intrinsics: cams.main.intr,
-          extrinsics: cams.main.extr,
+          intrinsics: mainCam.intr,
+          extrinsics: mainCam.extr,
           videoSize: [this.core.cam!.width, this.core.cam!.height],
         },
-        sub: {
-          deviceName: this.sub.deviceName ?? '',
-          intrinsics: cams.sub.intr,
-          extrinsics: cams.sub.extr,
-          videoSize: this.sub.videoSize ?? [0, 0],
-        },
+        sub: cams
+          ? {
+              deviceName: this.sub.deviceName ?? '',
+              intrinsics: cams.sub.intr,
+              extrinsics: cams.sub.extr,
+              videoSize: this.sub.videoSize ?? [0, 0],
+            }
+          : null,
       },
       layout: {
         presetId: this.layoutSel.presetId,
-        planned: { main: this.layoutSel.main, sub: this.layoutSel.sub },
-        measured: this.calib!.measured,
+        planned: { main: this.layoutSel.main, sub: single ? null : this.layoutSel.sub },
+        measured: single ? null : this.calib!.measured,
       },
       params: this.cfg.params,
       jointIndices: JOINT_INDICES,
@@ -477,16 +562,18 @@ export class MainApp implements MainContext {
     if (!this.measuring) return;
     const now = nowMs();
     const minVis = this.cfg.params.fusion.minVisibility;
+    // 主カメラ1台のときは、副端末に関する項目（接続・可視度・fps・往復時間）は監視しない
+    const single = this.single;
     const r = this.monitor.update({
       now,
-      channelOpen: this.peer.channelsOpen,
-      lastSubPoseAt: this.lastSubPoseAt,
+      channelOpen: single ? true : this.peer.channelsOpen,
+      lastSubPoseAt: single ? now : this.lastSubPoseAt,
       mainRequiredVisible: requiredVisible(this.core.lastPose, minVis),
-      subRequiredVisible: requiredVisible(this.sub.lastPose, minVis),
+      subRequiredVisible: single ? null : requiredVisible(this.sub.lastPose, minVis),
       reprojErrPx: this.lastFused?.quality.reprojErrPx ?? null,
       mainFps: this.core.rate.rate(now),
-      subFps: this.subRate.rate(now),
-      rttMs: this.sub.status?.probeRttMs ?? null,
+      subFps: single ? null : this.subRate.rate(now),
+      rttMs: single ? null : (this.sub.status?.probeRttMs ?? null),
     });
     if (r) {
       this.alarm.play();
@@ -499,7 +586,8 @@ export class MainApp implements MainContext {
   private async toggleTestRecording(): Promise<void> {
     if (!this.testRecorder.active) {
       if (!this.core.cam) return;
-      if (!this.peer.sendCtrl({ type: 'test-rec-start' }))
+      if (this.single) toast('主カメラ1台の設定のため、主端末だけで録画します');
+      else if (!this.peer.sendCtrl({ type: 'test-rec-start' }))
         toast('副端末と接続されていないため、主端末だけで録画します');
       this.testRecorder.start(this.core.cam.stream);
       this.el.testRec.textContent = '録画停止';
@@ -530,7 +618,7 @@ export class MainApp implements MainContext {
         h(
           'p',
           {},
-          `録画しました（${(blob.size / 1e6).toFixed(1)}MB、${mimeType}）。副端末でもダウンロードしてください。`,
+          `録画しました（${(blob.size / 1e6).toFixed(1)}MB、${mimeType}）。${this.single ? '' : '副端末でもダウンロードしてください。'}`,
         ),
         h(
           'div',
@@ -553,6 +641,8 @@ export class MainApp implements MainContext {
 
   exportCalibration(): void {
     if (!this.calib) return void toast('外部校正がまだです');
+    if (!this.calib.sub)
+      return void toast('主カメラ1台の外部校正のため、calibration.json（2台分）は作れません');
     const f: CalibrationFile = {
       version: 1,
       createdAt: Date.now(),
@@ -597,7 +687,15 @@ export class MainApp implements MainContext {
             {
               class: 'btn',
               onclick: go(() =>
-                openSettings(this.core, { main: true, onChanged: () => this.rebuildFuser() }),
+                openSettings(this.core, {
+                  main: true,
+                  onChanged: () => this.rebuildFuser(),
+                  cameraMode: {
+                    value: () => this.cameraMode,
+                    locked: () => this.measuring,
+                    set: (m) => this.setCameraMode(m),
+                  },
+                }),
               ),
             },
             '設定',
@@ -665,18 +763,40 @@ export class MainApp implements MainContext {
       : '時刻同期：未';
     const fpsMain = this.core.rate.rate(now);
     const fpsSub = this.subRate.rate(now);
-    const calib = this.calib && this.core.intr && this.sub.intr ? 'ok' : this.calib ? 'warn' : 'bad';
+    const single = this.single;
+    const calib = single
+      ? this.calib && this.core.intr
+        ? 'ok'
+        : this.calib
+          ? 'warn'
+          : 'bad'
+      : this.calib?.sub && this.core.intr && this.sub.intr
+        ? 'ok'
+        : this.calib
+          ? 'warn'
+          : 'bad';
     const items = [
-      h('span', { class: 'item' }, h('i', { class: `dot ${conn}` }), connLabel),
+      h(
+        'span',
+        { class: `badge ${single ? 'single' : 'dual'}` },
+        `撮影：${CAMERA_MODE_LABEL[this.cameraMode]}`,
+      ),
+      single ? null : h('span', { class: 'item' }, h('i', { class: `dot ${conn}` }), connLabel),
+      single
+        ? null
+        : h(
+            'span',
+            { class: 'item' },
+            h('i', {
+              class: `dot ${st?.synced ? ((st.probeRttMs ?? 0) > this.cfg.params.monitor.maxRttMs ? 'warn' : 'ok') : 'bad'}`,
+            }),
+            sync,
+          ),
       h(
         'span',
         { class: 'item' },
-        h('i', {
-          class: `dot ${st?.synced ? ((st.probeRttMs ?? 0) > this.cfg.params.monitor.maxRttMs ? 'warn' : 'ok') : 'bad'}`,
-        }),
-        sync,
+        single ? `主${fmtNum(fpsMain, 1)}fps` : `主${fmtNum(fpsMain, 1)}fps 副${fmtNum(fpsSub, 1)}fps`,
       ),
-      h('span', { class: 'item' }, `主${fmtNum(fpsMain, 1)}fps 副${fmtNum(fpsSub, 1)}fps`),
       h('span', { class: 'item' }, h('i', { class: `dot ${calib}` }), this.calib ? '校正済み' : '未校正'),
       this.measuring ? h('span', { class: 'badge meas' }, '測定中') : null,
       this.recorder.recording || this.testRecorder.recording
@@ -697,14 +817,15 @@ export class MainApp implements MainContext {
         ? cameraAzimuthInBody(this.lastFused.joints, cameraCenter(this.calib.main.extr))
         : null;
     this.el.devinfo.textContent = [
+      single ? '主カメラ1台（単眼の3D推定）' : '',
       `推論 ${fmtNum(this.core.inferMs.value, 0)}ms (${this.core.est?.delegate ?? '—'})`,
-      `副 推論 ${fmtNum(st?.inferMs ?? null, 0)}ms`,
+      single ? '' : `副 推論 ${fmtNum(st?.inferMs ?? null, 0)}ms`,
       `撮影→統合 ${fmtNum(this.latency.value, 0)}ms`,
       `統合 ${fmtNum(this.fusedRate.rate(now), 1)}fps`,
-      `再投影 ${fmtNum(this.lastFused?.quality.reprojErrPx ?? null, 1)}px`,
+      single ? '' : `再投影 ${fmtNum(this.lastFused?.quality.reprojErrPx ?? null, 1)}px`,
       `関節 ${this.lastFused?.quality.validJoints ?? '—'}${this.lastFused?.quality.swapApplied ? ' 左右補正' : ''}`,
       azm !== null ? `主カメラ方位 ${azm.toFixed(0)}°` : '',
-      `受信 ${this.bytesRate(now).toFixed(1)}kB/s`,
+      single ? '' : `受信 ${this.bytesRate(now).toFixed(1)}kB/s`,
     ]
       .filter(Boolean)
       .join('\n');

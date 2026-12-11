@@ -5,6 +5,7 @@ import type { FusedFrame } from '../fusion/fuser';
 import type { Pose2D } from '../fusion/landmarks';
 import type { ExtrinsicsMsg, StatusMsg } from '../net/messages';
 import type { PeerLink } from '../net/peer';
+import type { CameraMode } from '../record/session';
 import type { DeviceCore } from './device';
 import type { LayoutSelection, StoredCalibration } from './calibState';
 
@@ -23,6 +24,8 @@ export interface MainContext {
   peer: PeerLink;
   sub: SubInfo;
   calib: StoredCalibration | null;
+  /** 撮影モード：dual＝2台、single＝主カメラ1台 */
+  cameraMode: CameraMode;
   saveCalib(c: StoredCalibration | null): void;
   layoutSel: LayoutSelection;
   saveLayout(l: LayoutSelection): void;
